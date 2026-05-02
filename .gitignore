@@ -1,0 +1,12 @@
+# Root Gitignore
+**/node_modules/
+**/target/
+**/.next/
+**/.idea/
+**/.vscode/
+**/.env*
+**/*.log
+.gemini/
+.DS_Store
+Thumbs.db
+*.zip
