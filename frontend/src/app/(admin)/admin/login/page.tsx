@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
 import { getFriendlyErrorMessage } from '@/lib/errorUtils';
 import AuthErrorDisplay from '@/components/ui/AuthErrorDisplay';
+import { useAuth } from '@/context/AuthContext';
+import { adminLogin } from '@/services/authService';
 
 export default function AdminLoginPage() {
   const router = useRouter();
