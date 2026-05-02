@@ -7,20 +7,19 @@
 // NOTE: If you change NEXT_PUBLIC_API_URL in .env.local, restart the Next.js dev server.
 const configuredApiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 
-if (!configuredApiUrl) {
-  // Server-side: crash fast so a misconfigured deployment is caught immediately.
-  // Client-side: warn loudly (can't throw without crashing the UI).
-  if (typeof window === 'undefined') {
-    throw new Error(
-      '[AARAH] NEXT_PUBLIC_API_URL is not set. ' +
-      'Add it to your .env.local (dev) or deployment environment variables (prod).'
-    );
-  } else {
-    console.error(
-      '[AARAH] NEXT_PUBLIC_API_URL is not set — API calls will fail. ' +
-      'Check your environment configuration.'
-    );
-  }
+if (!configuredApiUrl && typeof window === 'undefined') {
+  // During build/SSR, log a warning instead of crashing.
+  // This allows static generation to proceed even if env vars aren't injected yet.
+  console.warn(
+    '[AARAH] NEXT_PUBLIC_API_URL is not set during build. ' +
+    'Using default: http://localhost:8081'
+  );
+} else if (!configuredApiUrl) {
+  // Client-side: warn loudly.
+  console.error(
+    '[AARAH] NEXT_PUBLIC_API_URL is not set — API calls will fail. ' +
+    'Check your environment configuration.'
+  );
 }
 
 // Frontend must call Spring Boot backend directly.
