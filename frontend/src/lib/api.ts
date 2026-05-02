@@ -2,7 +2,7 @@
 const configuredApiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 
 // Guaranteed fallback for build time and local dev
-export const API_URL = configuredApiUrl || 'http://localhost:8081';
+export const API_URL = configuredApiUrl;
 
 if (!configuredApiUrl) {
   if (typeof window !== 'undefined') {
