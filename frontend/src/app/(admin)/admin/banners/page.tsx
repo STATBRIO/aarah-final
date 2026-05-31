@@ -2,7 +2,8 @@
 
 import { API_URL } from '@/lib/api';
 import { authFetch, safeJson, unwrapApiResponse } from '@/lib/integrationAdapters';
-import { processImageFile } from '@/lib/uploadImage';
+import { processImageFile, fetchAdminPreviewUrl } from '@/lib/uploadImage';
+import { isStorageKey, resolveMediaUrl } from '@/lib/mediaUrl';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 
 import {
@@ -14,6 +15,7 @@ import {
     Shield, ShieldCheck, Upload, Globe, Check, Link2, Monitor, LayoutTemplate, Star, ChevronDown, Play
 } from 'lucide-react';
 import ErrorModal from '@/components/ui/ErrorModal';
+import AdminMediaImage from '@/components/admin/AdminMediaImage';
 
 // ─── Constants & Types ────────────────────────────────────────────────────────
 
@@ -133,10 +135,27 @@ function SingleImageDrop({ imageUrl, onChange, disabled, label }: any) {
     const [dropping, setDropping] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [localPreview, setLocalPreview] = useState<string | null>(null);
+    const [displayImage, setDisplayImage] = useState('');
     const [showUrl, setShowUrl] = useState(false);
     const [urlVal, setUrlVal] = useState('');
     const fileRef = useRef<HTMLInputElement>(null);
     const [errorModal, setErrorModal] = useState({ isOpen: false, title: '', message: '' });
+
+    useEffect(() => {
+        if (localPreview) {
+            setDisplayImage(localPreview);
+            return;
+        }
+        if (!imageUrl) {
+            setDisplayImage('');
+            return;
+        }
+        if (isStorageKey(imageUrl)) {
+            fetchAdminPreviewUrl(imageUrl).then(setDisplayImage);
+            return;
+        }
+        setDisplayImage(resolveMediaUrl(imageUrl));
+    }, [imageUrl, localPreview]);
 
     const processFile = async (file: File) => {
         if (!file) return;
@@ -146,7 +165,7 @@ function SingleImageDrop({ imageUrl, onChange, disabled, label }: any) {
         setUploading(true);
 
         try {
-            const url = await processImageFile(file, 'banners', (err) => {
+            const uploaded = await processImageFile(file, 'banners', (err) => {
                 setErrorModal({
                     isOpen: true,
                     title: "Upload Failed",
@@ -154,8 +173,9 @@ function SingleImageDrop({ imageUrl, onChange, disabled, label }: any) {
                 });
             });
             
-            if (url) {
-                onChange(url);
+            if (uploaded) {
+                onChange(uploaded.storageKey);
+                setLocalPreview(null);
             } else {
                 setLocalPreview(null);
             }
@@ -171,8 +191,6 @@ function SingleImageDrop({ imageUrl, onChange, disabled, label }: any) {
             setUploading(false);
         }
     };
-
-    const displayImage = localPreview || imageUrl;
 
     return (
         <div>
@@ -764,7 +782,7 @@ function BannersView({ toast }: { toast: any }) {
                                                     )
                                                 ) : (
                                                     banner.imageUrl ? (
-                                                        <img src={banner.imageUrl} alt={banner.title} className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${!banner.isActive ? 'opacity-40 grayscale' : ''}`} />
+                                                        <AdminMediaImage src={banner.imageUrl} alt={banner.title} className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${!banner.isActive ? 'opacity-40 grayscale' : ''}`} />
                                                     ) : (
                                                         <ImageIcon className="w-8 h-8 text-white/10" />
                                                     )

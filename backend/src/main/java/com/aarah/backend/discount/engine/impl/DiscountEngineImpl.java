@@ -10,8 +10,8 @@ import com.aarah.backend.discount.metrics.DiscountObservation;
 import com.aarah.backend.discount.enums.AppliesTo;
 import com.aarah.backend.discount.enums.DiscountType;
 import com.aarah.backend.discount.enums.MinRequirementType;
-import com.aarah.backend.discount.repository.DiscountCustomerUsageRepository;
 import com.aarah.backend.discount.repository.DiscountRepository;
+import com.aarah.backend.discount.service.DiscountPerUserLimitService;
 import com.aarah.backend.product.entity.Product;
 import com.aarah.backend.product.repository.ProductRepository;
 import com.aarah.backend.user.entity.User;
@@ -40,18 +40,18 @@ public class DiscountEngineImpl implements DiscountEngine {
     private static final int SCALE = 2;
 
     private final DiscountRepository discountRepository;
-    private final DiscountCustomerUsageRepository customerUsageRepository;
     private final ProductRepository productRepository;
     private final DiscountObservation observation;
+    private final DiscountPerUserLimitService perUserLimitService;
 
     public DiscountEngineImpl(DiscountRepository discountRepository,
-                              DiscountCustomerUsageRepository customerUsageRepository,
                               ProductRepository productRepository,
-                              DiscountObservation observation) {
+                              DiscountObservation observation,
+                              DiscountPerUserLimitService perUserLimitService) {
         this.discountRepository = discountRepository;
-        this.customerUsageRepository = customerUsageRepository;
         this.productRepository = productRepository;
         this.observation = observation;
+        this.perUserLimitService = perUserLimitService;
     }
 
     @Override
@@ -126,11 +126,11 @@ public class DiscountEngineImpl implements DiscountEngine {
             observation.recordDiscountRejected("preview_usage_limit", typeTag(d));
             return DiscountApplicationResult.invalid("Coupon usage limit reached", cartSubtotal);
         }
-        if (Boolean.TRUE.equals(d.getOncePerCustomer())) {
+        if (Boolean.TRUE.equals(d.getOncePerCustomer()) || perUserLimitService.effectivePerUserLimit(d) != null) {
             if (userId == null) {
                 return DiscountApplicationResult.invalid("Sign in to use this coupon", cartSubtotal);
             }
-            if (customerUsageRepository.existsByDiscount_IdAndUser_Id(d.getId(), userId)) {
+            if (perUserLimitService.hasCustomerReachedLimit(d, userId)) {
                 return DiscountApplicationResult.invalid("You have already used this coupon", cartSubtotal);
             }
         }

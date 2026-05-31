@@ -15,6 +15,11 @@ public class PaymentInitiateRequest {
      */
     private String orderNumber;
 
+    /**
+     * Pre-payment checkout session id (CS-...) when using session-based flow.
+     */
+    private String checkoutSessionId;
+
     public PaymentInitiateRequest() {
     }
 
@@ -24,5 +29,13 @@ public class PaymentInitiateRequest {
 
     public void setOrderNumber(String orderNumber) {
         this.orderNumber = orderNumber;
+    }
+
+    public String getCheckoutSessionId() {
+        return checkoutSessionId;
+    }
+
+    public void setCheckoutSessionId(String checkoutSessionId) {
+        this.checkoutSessionId = checkoutSessionId;
     }
 }

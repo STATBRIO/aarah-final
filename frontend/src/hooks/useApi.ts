@@ -3,6 +3,7 @@
 import { useCart } from '@/context/CartContext';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { API_URL } from '@/lib/api';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { extractList, fetchStorefrontCategories, unwrapApiResponse } from '@/lib/integrationAdapters';
 import { parseStorefrontBannersPayload, sortStorefrontBannersBySortOrder } from '@/lib/storefrontBanners';
 import type {
@@ -41,12 +42,7 @@ export function useWishlist() {
 
 /** Resolve relative backend paths (/uploads/...) against API_URL for next/image. */
 function normalizeBannerImageUrl(url: string | null | undefined): string {
-  if (!url) return '';
-  const u = String(url).trim();
-  if (!u) return '';
-  if (u.startsWith('http')) return u;
-  const path = u.startsWith('/') ? u : `/${u}`;
-  return `${API_URL.replace(/\/$/, '')}${path}`;
+  return resolveMediaUrl(url);
 }
 
 const HERO_FALLBACK: HeroData = {

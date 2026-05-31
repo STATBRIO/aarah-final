@@ -1,9 +1,10 @@
 'use client';
 
 import { API_URL } from '@/lib/api';
-import Image from 'next/image';
+import StorefrontImage from '@/components/ui/StorefrontImage';
 
 import { useCart } from '@/context/CartContext';
+import { getFriendlyErrorMessage } from '@/lib/errorUtils';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation'; 
 import { useState, useEffect, Suspense } from 'react';
@@ -31,6 +32,8 @@ function AddressFormContent() {
   const [errors, setErrors] = useState({
     email: '', phone: '', addressLine: '', postalCode: ''
   });
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Pre-fill data if editing
   useEffect(() => {
@@ -74,27 +77,36 @@ function AddressFormContent() {
     return isValid;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!validateForm()) return; 
+    if (!validateForm()) return;
 
     const payload = {
       name: `${firstName} ${lastName}`.trim().toUpperCase(),
       address: addressLine.toUpperCase(),
       city: city.toUpperCase(),
+      state: '',
       postalCode: postalCode,
       phone: phone,
-      email: email.toLowerCase()
+      email: email.toLowerCase(),
     };
 
-    if (isEditing && editId) {
-      editAddress(Number(editId), payload);
-    } else {
-      addAddress(payload);
-    }
+    setIsSaving(true);
+    setSaveError(null);
 
-    router.push('/checkout');
+    try {
+      if (isEditing && editId) {
+        editAddress(Number(editId), payload);
+      } else {
+        await addAddress(payload);
+      }
+      router.push('/checkout');
+    } catch (err: unknown) {
+      setSaveError(getFriendlyErrorMessage(err, 'Failed to save address. Please try again.'));
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   if (cartItems.length === 0) {
@@ -166,8 +178,16 @@ function AddressFormContent() {
                 </div>
               </div>
 
-              <button type="submit" className="w-full md:w-[60%] bg-[#191919] text-white py-4 font-sans text-[11px] font-bold tracking-[0.2em] uppercase hover:bg-black transition-colors shadow-md mt-4">
-                {isEditing ? 'Save Address' : 'Add Address'}
+              {saveError && (
+                <p className="text-semantic-error text-[10px] font-sans tracking-widest uppercase mb-4">{saveError}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="w-full md:w-[60%] bg-[#191919] text-white py-4 font-sans text-[11px] font-bold tracking-[0.2em] uppercase hover:bg-black transition-colors shadow-md mt-4 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isSaving ? 'Saving...' : isEditing ? 'Save Address' : 'Add Address'}
               </button>
             </div>
           </div>
@@ -181,16 +201,10 @@ function AddressFormContent() {
          <div className="flex flex-col space-y-6 mb-8">
             {cartItems.map((item) => (
               <div key={`${item.id}-${item.size}`} className="flex space-x-4">
-                {(() => {
-                  const imageSrc = typeof item.image === 'string' ? item.image.trim() : '';
-                  const isLocalAsset = imageSrc.startsWith('/assets/');
-                  return (
                 <div className="relative w-16 h-20 bg-gray-100 flex-shrink-0 border border-gray-100">
-                  <Image src={imageSrc || '/assets/images/fabric-placeholder.jpg'} alt={item.name} fill className="object-cover" sizes="64px" unoptimized={isLocalAsset || !imageSrc} />
+                  <StorefrontImage src={item.image} alt={item.name} fill className="object-cover" sizes="64px" />
                   <div className="absolute -top-2 -right-2 bg-primary-dark text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center shadow-sm">{item.quantity}</div>
                 </div>
-                  );
-                })()}
                 <div className="flex flex-col flex-1 justify-center py-2">
                   <div className="flex justify-between items-start mb-2">
                     <h4 className="font-sans text-[9px] font-bold text-primary-dark pr-4 uppercase tracking-[0.1em] leading-relaxed">{item.name}</h4>
@@ -207,10 +221,6 @@ function AddressFormContent() {
               <div className="flex justify-between items-center text-[10px] font-sans tracking-widest uppercase text-gray-500">
                 <span>Subtotal</span>
                 <span className="font-bold text-primary-dark">₹{cartTotal.toLocaleString('en-IN')}</span>
-              </div>
-              <div className="flex justify-between items-center text-[10px] font-sans tracking-widest uppercase">
-                <span className="text-gray-500">Shipping</span>
-                <span className="font-bold text-green-600">COMPLIMENTARY</span>
               </div>
           </div>
 

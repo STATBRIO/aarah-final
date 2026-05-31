@@ -4,6 +4,7 @@ import com.aarah.backend.exception.BadRequestException;
 import com.aarah.backend.exception.ResourceNotFoundException;
 import com.aarah.backend.favorite.dto.FavoriteRequest;
 import com.aarah.backend.favorite.dto.FavoriteResponse;
+import com.aarah.backend.media.service.ProductMediaUrlService;
 import com.aarah.backend.product.dto.ProductResponse;
 import com.aarah.backend.product.mapper.ProductMapper;
 import com.aarah.backend.favorite.entity.Favorite;
@@ -33,15 +34,18 @@ public class FavoriteServiceImpl implements FavoriteService {
     private final UserRepository userRepository;
     private final ProductRepository productRepository;
     private final ProductImageRepository productImageRepository;
+    private final ProductMediaUrlService productMediaUrlService;
 
     public FavoriteServiceImpl(FavoriteRepository favoriteRepository,
                                UserRepository userRepository,
                                ProductRepository productRepository,
-                               ProductImageRepository productImageRepository) {
+                               ProductImageRepository productImageRepository,
+                               ProductMediaUrlService productMediaUrlService) {
         this.favoriteRepository = favoriteRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
         this.productImageRepository = productImageRepository;
+        this.productMediaUrlService = productMediaUrlService;
     }
 
     @Override
@@ -115,7 +119,9 @@ public class FavoriteServiceImpl implements FavoriteService {
                     if (selected == null) {
                         selected = firstByProduct.get(pid);
                     }
-                    String image = selected != null ? selected.getImageUrl() : null;
+                    String image = selected != null
+                            ? productMediaUrlService.productImageUrl(selected.getId())
+                            : null;
 
                     return ProductMapper.toResponse(f.getProduct(), image);
                 })

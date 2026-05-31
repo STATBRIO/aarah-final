@@ -62,11 +62,16 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
     headers: getClientAuthHeaders((init.headers || {}) as Record<string, string>),
   });
 
-  if (res.status === 401 && typeof window !== 'undefined') {
+  if ((res.status === 401 || res.status === 403) && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('auth_unauthorized'));
   }
 
   return res;
+}
+
+/** Expected when session is missing, expired, or invalid — not an application fault. */
+export function isExpectedAuthFailure(status: number): boolean {
+  return status === 401 || status === 403;
 }
 
 export async function safeJson<T = any>(res: Response, fallback: T): Promise<T> {

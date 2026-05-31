@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PERMS } from '@/lib/permissions';
 import { authFetch, safeJson, unwrapApiResponse } from '@/lib/integrationAdapters';
+import { resolveAdminProductImage } from '@/lib/mediaUrl';
 import type { AdminUser } from '@/types';
 
 const ProductFormModal = dynamic(() => import('./ProductFormModal'), {
@@ -137,6 +138,8 @@ function mapAdminProductToUi(p: any) {
         tags: typeof p.tags === 'string' ? p.tags.split(',').map((t: string) => t.trim()).filter(Boolean) : [],
         images: Array.isArray(p.images) ? p.images.map((im: any, i: number) => ({
             id: String(im.id ?? i),
+            storageKey: im.imageUrl ?? im.storageKey ?? '',
+            mediaUrl: im.mediaUrl ?? undefined,
             url: im.imageUrl ?? im.url ?? '',
             alt: im.alt ?? '',
             isPrimary: Boolean(im.isPrimary),
@@ -750,7 +753,7 @@ export default function ProductClientTable({ initialProducts, initialCategories,
                                             <td className="px-6 py-4.5">
                                                 <div className="flex items-center gap-4">
                                                     <div className="w-10 h-12 rounded-lg overflow-hidden shrink-0" style={{ background: 'rgba(255,255,255,0.05)' }}>
-                                                        {primary ? <img src={primary.url} alt={primary.alt} className="w-full h-full object-cover" /> : (
+                                                        {primary ? <img src={resolveAdminProductImage(primary)} alt={primary.alt} className="w-full h-full object-cover" /> : (
                                                             <div className="w-full h-full flex items-center justify-center"><Package className="w-4 h-4 text-white/15" /></div>
                                                         )}
                                                     </div>
@@ -850,7 +853,7 @@ export default function ProductClientTable({ initialProducts, initialCategories,
                                     onClick={() => setDrawer({ product, mode: 'view' })}>
                                     <div className="relative overflow-hidden" style={{ aspectRatio: '3/4', background: 'rgba(255,255,255,0.03)' }}>
                                         {primary ? (
-                                            <img src={primary.url} alt={primary.alt} className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                                            <img src={resolveAdminProductImage(primary)} alt={primary.alt} className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
                                         ) : (
                                             <div className="w-full h-full flex items-center justify-center"><Package className="w-8 h-8 text-white/10" /></div>
                                         )}

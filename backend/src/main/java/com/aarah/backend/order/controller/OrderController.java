@@ -6,6 +6,8 @@ import com.aarah.backend.order.dto.OrderTrackingResponse;
 import com.aarah.backend.order.service.OrderService;
 import com.aarah.backend.user.entity.User;
 import com.aarah.backend.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,6 +17,8 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/orders")
 public class OrderController {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderController.class);
 
     private final OrderService orderService;
     private final UserRepository userRepository;
@@ -28,6 +32,11 @@ public class OrderController {
     public OrderResponse create(@RequestBody OrderRequest request, Authentication authentication) {
         User user = userRepository.findByEmail(authentication.getName())
                 .orElseThrow(() -> new RuntimeException("User not found"));
+        log.info(
+                "POST /api/orders userId={} addressId={} idempotencyKeyPresent={}",
+                user.getId(),
+                request.getAddressId(),
+                request.getIdempotencyKey() != null && !request.getIdempotencyKey().isBlank());
         return orderService.createOrder(request, user);
     }
 

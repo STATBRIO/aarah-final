@@ -138,7 +138,12 @@ public class DiscountServiceImpl implements DiscountService {
         d.setExpiresAt(resolveEndDate(request));
 
         d.setUsageLimit(request.getUsageLimit());
-        d.setOncePerCustomer(request.getOncePerCustomer());
+        d.setOncePerCustomer(request.getOncePerCustomer() != null ? request.getOncePerCustomer() : Boolean.TRUE);
+        if (request.getPerUserLimit() != null && request.getPerUserLimit() > 0) {
+            d.setPerUserLimit(request.getPerUserLimit());
+        } else {
+            d.setPerUserLimit(1);
+        }
         d.setActive(Boolean.TRUE.equals(request.getIsActive()) || request.getIsActive() == null);
         d.setDescription(request.getDescription());
         d.setTerms(request.getTerms());
@@ -213,6 +218,12 @@ public class DiscountServiceImpl implements DiscountService {
         }
         if (patch.getOncePerCustomer() != null) {
             d.setOncePerCustomer(patch.getOncePerCustomer());
+            if (Boolean.TRUE.equals(patch.getOncePerCustomer())) {
+                d.setPerUserLimit(1);
+            }
+        }
+        if (patch.getPerUserLimit() != null) {
+            d.setPerUserLimit(patch.getPerUserLimit());
         }
         if (patch.getIsActive() != null) {
             d.setActive(patch.getIsActive());
@@ -369,6 +380,7 @@ public class DiscountServiceImpl implements DiscountService {
         r.setMinCartValue(d.getMinCartValue());
         r.setUsageLimit(d.getUsageLimit());
         r.setOncePerCustomer(d.getOncePerCustomer());
+        r.setPerUserLimit(d.getPerUserLimit());
         r.setUsedCount(d.getUsedCount() != null ? d.getUsedCount() : 0);
         r.setIsActive(d.isActive());
 

@@ -77,6 +77,10 @@ public class Discount {
     @Column(name = "once_per_customer")
     private Boolean oncePerCustomer;
 
+    /** Max successful uses per authenticated customer ({@code null} defaults to one use at enforcement time). */
+    @Column(name = "per_user_limit")
+    private Integer perUserLimit;
+
     @Column(name = "used_count")
     private Integer usedCount;
 
@@ -212,6 +216,14 @@ public class Discount {
 
     public void setOncePerCustomer(Boolean oncePerCustomer) {
         this.oncePerCustomer = oncePerCustomer;
+    }
+
+    public Integer getPerUserLimit() {
+        return perUserLimit;
+    }
+
+    public void setPerUserLimit(Integer perUserLimit) {
+        this.perUserLimit = perUserLimit;
     }
 
     public Integer getUsedCount() {

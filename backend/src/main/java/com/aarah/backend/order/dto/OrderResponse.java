@@ -38,6 +38,11 @@ public class OrderResponse {
     private PaymentStatus paymentStatus;
 
     /**
+     * True when order is unpaid PENDING (payment not completed); hidden from default history.
+     */
+    private boolean paymentIncomplete;
+
+    /**
      * Total order amount.
      */
     private BigDecimal totalAmount;
@@ -147,6 +152,14 @@ public class OrderResponse {
 
     public void setPaymentStatus(PaymentStatus paymentStatus) {
         this.paymentStatus = paymentStatus;
+    }
+
+    public boolean isPaymentIncomplete() {
+        return paymentIncomplete;
+    }
+
+    public void setPaymentIncomplete(boolean paymentIncomplete) {
+        this.paymentIncomplete = paymentIncomplete;
     }
 
     public BigDecimal getTotalAmount() {

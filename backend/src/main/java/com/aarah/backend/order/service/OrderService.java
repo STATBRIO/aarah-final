@@ -53,6 +53,11 @@ public interface OrderService {
     Page<OrderResponse> getUserOrders(Long customerId, User principal, Pageable pageable);
 
     /**
+     * Paginated user orders with optional inclusion of unpaid PENDING checkout rows.
+     */
+    Page<OrderResponse> getUserOrders(Long customerId, User principal, Pageable pageable, boolean includeIncomplete);
+
+    /**
      * Order detail for a user by public order number.
      *
      * @param orderNumber order number

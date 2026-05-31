@@ -57,4 +57,27 @@ public interface OrderDiscountRedemptionRepository extends JpaRepository<OrderDi
     default boolean markReversedIfActiveChangedState(Long orderId, Timestamp ts) {
         return markReversedIfActive(orderId, ts) == 1;
     }
+
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM order_discount_redemptions r
+            INNER JOIN orders o ON o.id = r.order_id
+            WHERE o.user_id = :userId
+              AND r.discount_id = :discountId
+              AND r.status = 'ACTIVE'
+            """, nativeQuery = true)
+    long countActiveByUserIdAndDiscountId(@Param("userId") Long userId, @Param("discountId") Long discountId);
+
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM order_discount_redemptions r
+            INNER JOIN orders o ON o.id = r.order_id
+            WHERE o.user_id = :userId
+              AND r.discount_id = :discountId
+              AND r.order_id <> :excludeOrderId
+              AND r.status = 'ACTIVE'
+            """, nativeQuery = true)
+    long countActiveByUserIdAndDiscountIdExcludingOrder(@Param("userId") Long userId,
+                                                        @Param("discountId") Long discountId,
+                                                        @Param("excludeOrderId") Long excludeOrderId);
 }

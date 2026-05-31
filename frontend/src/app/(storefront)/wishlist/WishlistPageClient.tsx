@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import WishlistClient from './WishlistClient';
 import { API_URL } from '@/lib/api';
+import { resolveNextImageSrc } from '@/lib/mediaUrl';
 import { authFetch, safeJson, unwrapApiResponse, extractList } from '@/lib/integrationAdapters';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
@@ -17,14 +18,12 @@ async function fetchWishlistRows(): Promise<any[]> {
 
 function mapToProductInterface(p: any) {
   const rawImage = p.imageUrl || (p.images && p.images.length > 0 ? p.images[0].imageUrl : '');
-  const image = typeof rawImage === 'string' && rawImage.startsWith('/uploads/')
-    ? `${API_URL}${rawImage}`
-    : (rawImage || '/assets/images/fabric-placeholder.jpg');
+  const image = resolveNextImageSrc(rawImage, { productImageId: p.images?.[0]?.id });
 
-  const mappedImages = (p.images || []).map((img: any) => {
-    const iUrl = img.imageUrl?.startsWith('/uploads/') ? `${API_URL}${img.imageUrl}` : img.imageUrl;
-    return { url: iUrl, isPrimary: img.isPrimary };
-  });
+  const mappedImages = (p.images || []).map((img: any) => ({
+    url: resolveNextImageSrc(img.imageUrl, { productImageId: img.id }),
+    isPrimary: img.isPrimary,
+  }));
   if (mappedImages.length === 0) {
     mappedImages.push({ url: image, isPrimary: true });
   }

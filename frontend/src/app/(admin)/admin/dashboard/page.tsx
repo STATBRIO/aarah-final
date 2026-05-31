@@ -19,6 +19,15 @@ import { getClientAuthHeaders } from '@/lib/integrationAdapters';
 // ── Helpers ──────────────────────────────────────────────────────────────────
 interface KPIItem { value: number; prev: number; prefix: string; suffix: string }
 
+/** Normalized top-product row (backend: productId, productName, quantitySold). */
+interface TopProductRow {
+  id: string;
+  name: string;
+  sold: number;
+  revenue: number;
+  stock: number;
+}
+
 function pct(val: number, prev: number) {
   if (!prev) return 0;
   return +(((val - prev) / prev) * 100).toFixed(1);
@@ -131,7 +140,7 @@ export default function AdminDashboard() {
           color: STATUS_META[item.status]?.color || '#ffffff'
         })),
         recentOrders: json.recentOrders?.map((order: any) => ({
-          id: order.invoiceId || order.id,
+          id: order.id ?? order.orderNumber ?? order.invoiceId,
           customer: order.customer?.name || 'Unknown',
           associate: 'Unassigned',
           sku: 'Various',
@@ -140,10 +149,13 @@ export default function AdminDashboard() {
           status: order.status,
           date: new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
         })),
-        topProducts: json.topProducts?.map((p: any) => ({
-          ...p,
-          stock: p.stock ?? 99 
-        }))
+        topProducts: (json.topProducts ?? []).map((p: any, index: number): TopProductRow => ({
+          id: String(p.productId ?? p.id ?? `top-product-${index}`),
+          name: String(p.productName ?? p.name ?? 'Unknown'),
+          sold: Number(p.quantitySold ?? p.sold ?? 0),
+          revenue: Number(p.revenue ?? 0),
+          stock: Number(p.stock ?? 99),
+        })),
       };
 
       setData(mappedData);
@@ -330,7 +342,7 @@ export default function AdminDashboard() {
                     {data?.recentOrders?.map((o: any, i: number) => {
                       const meta = STATUS_META[o.status] ?? { color: '#888', icon: null };
                       return (
-                        <tr key={o.id ?? i} className="hover:bg-white/[0.025] transition-colors cursor-pointer"
+                        <tr key={String(o.id)} className="hover:bg-white/[0.025] transition-colors cursor-pointer"
                           style={{ borderBottom: i < (data.recentOrders.length - 1) ? '1px solid rgba(255,255,255,0.03)' : 'none' }}>
                           <td className="px-6 py-4.5"><span className="text-white/70 text-[11px] font-mono">{o.id}</span></td>
                           <td className="px-6 py-4.5"><span className="text-white/80 text-[12px] font-medium">{o.customer}</span></td>
@@ -365,12 +377,12 @@ export default function AdminDashboard() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             {loading ? Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28" />) :
-              data?.topProducts?.map((p: any, i: number) => {
+              data?.topProducts?.map((p: TopProductRow, i: number) => {
                 const maxSold = data.topProducts[0]?.sold ?? 1;
-                const barPct  = (p.sold / maxSold) * 100;
+                const barPct  = maxSold > 0 ? (p.sold / maxSold) * 100 : 0;
                 const lowStock = p.stock < 20;
                 return (
-                  <div key={p.name} className="rounded-2xl border border-white/[0.07] p-6 flex flex-col gap-4 hover:border-white/[0.14] transition-all cursor-pointer"
+                  <div key={p.id} className="rounded-2xl border border-white/[0.07] p-6 flex flex-col gap-4 hover:border-white/[0.14] transition-all cursor-pointer"
                     style={{ background: 'linear-gradient(145deg, rgba(22,22,22,0.9), rgba(16,16,16,0.95))' }}>
                     <div className="flex items-center justify-between">
                       <span className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold"

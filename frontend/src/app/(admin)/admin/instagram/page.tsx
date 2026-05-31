@@ -3,6 +3,7 @@
 import { API_URL } from '@/lib/api';
 import { authFetch } from '@/lib/integrationAdapters';
 import { processImageFile } from '@/lib/uploadImage';
+import AdminMediaImage from '@/components/admin/AdminMediaImage';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -102,9 +103,10 @@ export default function AdminInstagramPage() {
     setUploading(true);
 
     try {
-      const url = await processImageFile(file, 'instagram', (msg) => toast.error(msg));
-      if (url) {
-        setForm(f => ({ ...f, imageUrl: url }));
+      const uploaded = await processImageFile(file, 'instagram', (msg) => toast.error(msg));
+      if (uploaded) {
+        setForm(f => ({ ...f, imageUrl: uploaded.storageKey }));
+        setLocalPreview(null);
       } else {
         setLocalPreview(null);
       }
@@ -210,7 +212,7 @@ export default function AdminInstagramPage() {
             {posts.map((post, i) => (
               <div key={post.id} className="group relative rounded-xl overflow-hidden"
                 style={{ aspectRatio: '1', background: 'rgba(255,255,255,0.04)', animation: `fadeUp 0.3s ease forwards ${i * 30}ms`, opacity: 0, border: `1px solid ${post.active ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)'}` }}>
-                <img src={post.imageUrl} alt={post.caption || 'Instagram post'} className={`w-full h-full object-cover transition-all ${!post.active ? 'opacity-30 grayscale' : ''}`} />
+                <AdminMediaImage src={post.imageUrl} alt={post.caption || 'Instagram post'} className={`w-full h-full object-cover transition-all ${!post.active ? 'opacity-30 grayscale' : ''}`} />
                 <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2" style={{ background: 'rgba(0,0,0,0.7)' }}>
                   <div className="flex justify-end gap-2.5">
                     <button onClick={() => openEdit(post)} className="w-7 h-7 rounded-lg flex items-center justify-center text-white/70 hover:text-white transition-colors" style={{ background: 'rgba(255,255,255,0.1)' }}>
@@ -269,7 +271,11 @@ export default function AdminInstagramPage() {
                 <label className="text-white/38 text-[9px] uppercase tracking-widest font-semibold block mb-2">Image *</label>
                 {(localPreview || form.imageUrl) ? (
                   <div className="relative rounded-xl overflow-hidden group border border-white/[0.09]" style={{ aspectRatio: '1', background: 'rgba(255,255,255,0.04)' }}>
-                    <img src={localPreview || form.imageUrl} alt="" className={`w-full h-full object-cover transition-opacity ${uploading ? 'opacity-40 blur-sm' : 'opacity-100'}`} />
+                    {localPreview ? (
+                      <img src={localPreview} alt="" className={`w-full h-full object-cover transition-opacity ${uploading ? 'opacity-40 blur-sm' : 'opacity-100'}`} />
+                    ) : (
+                      <AdminMediaImage src={form.imageUrl} alt="" className={`w-full h-full object-cover transition-opacity ${uploading ? 'opacity-40 blur-sm' : 'opacity-100'}`} />
+                    )}
                     
                     {uploading && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2" style={{ background: 'rgba(0,0,0,0.4)' }}>

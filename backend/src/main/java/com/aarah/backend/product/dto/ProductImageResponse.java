@@ -3,14 +3,14 @@ package com.aarah.backend.product.dto;
 /**
  * DTO returned when retrieving product images.
  *
- * <p>
- * This is used by the frontend to render
- * product galleries and thumbnails.
+ * <p>{@code imageUrl} holds the persisted storage reference (key or legacy URL).
+ * {@code mediaUrl} is the browser-renderable backend proxy path.
  */
 public class ProductImageResponse {
 
     private Long id;
     private String imageUrl;
+    private String mediaUrl;
     private Boolean isPrimary;
     private Integer displayOrder;
 
@@ -18,9 +18,17 @@ public class ProductImageResponse {
                                 String imageUrl,
                                 Boolean isPrimary,
                                 Integer displayOrder) {
+        this(id, imageUrl, imageUrl, isPrimary, displayOrder);
+    }
 
+    public ProductImageResponse(Long id,
+                                String imageUrl,
+                                String mediaUrl,
+                                Boolean isPrimary,
+                                Integer displayOrder) {
         this.id = id;
         this.imageUrl = imageUrl;
+        this.mediaUrl = mediaUrl;
         this.isPrimary = isPrimary;
         this.displayOrder = displayOrder;
     }
@@ -31,6 +39,10 @@ public class ProductImageResponse {
 
     public String getImageUrl() {
         return imageUrl;
+    }
+
+    public String getMediaUrl() {
+        return mediaUrl;
     }
 
     public Boolean getIsPrimary() {

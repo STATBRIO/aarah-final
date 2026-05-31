@@ -26,7 +26,10 @@ import com.aarah.backend.product.repository.ProductRepository;
 import com.aarah.backend.product.repository.ProductSizeRepository;
 import com.aarah.backend.product.repository.ProductSpecification;
 import com.aarah.backend.product.repository.VariantImageRepository;
+import com.aarah.backend.media.service.AdminMediaUrlService;
+import com.aarah.backend.media.service.ProductMediaUrlService;
 import com.aarah.backend.product.service.ProductService;
+import com.aarah.backend.upload.service.StorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -46,6 +49,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Implementation of ProductService.
@@ -61,6 +65,9 @@ public class ProductServiceImpl implements ProductService {
     private final VariantImageRepository variantImageRepository;
     private final CartItemRepository cartItemRepository;
     private final PlatformTransactionManager transactionManager;
+    private final StorageService storageService;
+    private final ProductMediaUrlService productMediaUrlService;
+    private final AdminMediaUrlService adminMediaUrlService;
 
     public ProductServiceImpl(ProductRepository productRepository,
                               CategoryRepository categoryRepository,
@@ -68,7 +75,10 @@ public class ProductServiceImpl implements ProductService {
                               ProductSizeRepository productSizeRepository,
                               VariantImageRepository variantImageRepository,
                               CartItemRepository cartItemRepository,
-                              PlatformTransactionManager transactionManager) {
+                              PlatformTransactionManager transactionManager,
+                              StorageService storageService,
+                              ProductMediaUrlService productMediaUrlService,
+                              AdminMediaUrlService adminMediaUrlService) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
         this.productImageRepository = productImageRepository;
@@ -76,6 +86,9 @@ public class ProductServiceImpl implements ProductService {
         this.variantImageRepository = variantImageRepository;
         this.cartItemRepository = cartItemRepository;
         this.transactionManager = transactionManager;
+        this.storageService = storageService;
+        this.productMediaUrlService = productMediaUrlService;
+        this.adminMediaUrlService = adminMediaUrlService;
     }
 
     @Override
@@ -297,10 +310,20 @@ public class ProductServiceImpl implements ProductService {
         log.info("Total stock calculated: {}", totalStock);
 
         List<ProductImage> oldImages = productImageRepository.findByProductId(saved.getId());
+        List<ProductImage> imageRows = buildImageRows(request, saved);
+        Set<String> retainedUrls = imageRows.stream()
+                .map(ProductImage::getImageUrl)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        for (ProductImage oldImage : oldImages) {
+            String oldUrl = oldImage.getImageUrl();
+            if (oldUrl != null && !retainedUrls.contains(oldUrl)) {
+                storageService.deleteIfManaged(oldUrl);
+            }
+        }
         if (!oldImages.isEmpty()) {
             productImageRepository.deleteAll(oldImages);
         }
-        List<ProductImage> imageRows = buildImageRows(request, saved);
         if (!imageRows.isEmpty()) {
             try {
                 TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -692,7 +715,7 @@ public class ProductServiceImpl implements ProductService {
                 product.getCategory().getSlug());
         var variantDtos = variants.stream().map(ProductSizeMapper::toResponse).toList();
         var imageDtos = images.stream()
-                .map(img -> new ProductImageResponse(img.getId(), img.getImageUrl(), img.getIsPrimary(), img.getDisplayOrder()))
+                .map(this::toAdminProductImageResponse)
                 .toList();
         return new AdminProductResponse(
                 product.getId(),
@@ -729,13 +752,35 @@ public class ProductServiceImpl implements ProductService {
                                                     Boolean newArrival, int page, int pageSize) {
         var spec = ProductSpecification.storefrontFilter(category, search, fabric, size, sortBy, bestSeller, newArrival);
         Page<Product> result = productRepository.findAll(spec, PageRequest.of(page, pageSize));
-        return result.map(p -> {
-            String imageUrl = productImageRepository
-                    .findByProductIdAndIsPrimaryTrue(p.getId())
-                    .map(ProductImage::getImageUrl)
-                    .orElse(null);
-            return ProductMapper.toResponse(p, imageUrl);
-        });
+        return result.map(p -> ProductMapper.toResponse(p, resolveStorefrontPrimaryImageUrl(p.getId())));
+    }
+
+    private String resolveStorefrontPrimaryImageUrl(Long productId) {
+        return productImageRepository.findByProductIdAndIsPrimaryTrue(productId)
+                .map(img -> productMediaUrlService.productImageUrl(img.getId()))
+                .orElseGet(() -> productImageRepository.findByProductId(productId).stream()
+                        .findFirst()
+                        .map(img -> productMediaUrlService.productImageUrl(img.getId()))
+                        .orElse(null));
+    }
+
+    private ProductImageResponse toStorefrontProductImageResponse(ProductImage image) {
+        String mediaUrl = productMediaUrlService.productImageUrl(image.getId());
+        return new ProductImageResponse(
+                image.getId(),
+                mediaUrl,
+                mediaUrl,
+                image.getIsPrimary(),
+                image.getDisplayOrder());
+    }
+
+    private ProductImageResponse toAdminProductImageResponse(ProductImage image) {
+        return new ProductImageResponse(
+                image.getId(),
+                image.getImageUrl(),
+                adminMediaUrlService.resolveProductImageMediaUrl(image),
+                image.getIsPrimary(),
+                image.getDisplayOrder());
     }
 
     @Override
@@ -753,10 +798,7 @@ public class ProductServiceImpl implements ProductService {
         if (product == null || !Boolean.TRUE.equals(product.getIsActive())) {
             throw new ResourceNotFoundException("Product not found");
         }
-        String imageUrl = productImageRepository
-                .findByProductIdAndIsPrimaryTrue(product.getId())
-                .map(ProductImage::getImageUrl)
-                .orElse(null);
+        String imageUrl = resolveStorefrontPrimaryImageUrl(product.getId());
         ProductResponse summary = ProductMapper.toResponse(product, imageUrl);
         List<ProductSize> activeVariants = productSizeRepository.findByProductIdAndIsActiveTrue(product.getId());
         List<Long> variantIds = activeVariants.stream().map(ProductSize::getId).toList();
@@ -782,11 +824,7 @@ public class ProductServiceImpl implements ProductService {
                 .toList();
         var images = productImageRepository.findByProductId(product.getId())
                 .stream()
-                .map(img -> new ProductImageResponse(
-                        img.getId(),
-                        img.getImageUrl(),
-                        img.getIsPrimary(),
-                        img.getDisplayOrder()))
+                .map(this::toStorefrontProductImageResponse)
                 .toList();
         return new StorefrontProductDetailResponse(summary, variants, images);
     }

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <property name="PAYGLOCAL_LOG_DIR" value="${PAYGLOCAL_LOG_DIR:-logs}"/>
+    <property name="PAYGLOCAL_LOG_FILE" value="${PAYGLOCAL_LOG_DIR}/payglocal-debug.log"/>
+
+    <appender name="PAYGLOCAL_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${PAYGLOCAL_LOG_FILE}</file>
+        <encoder>
+            <pattern>${CONSOLE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${PAYGLOCAL_LOG_DIR}/payglocal-debug.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+
+    <!-- PayGlocal integration: console + dedicated rolling file -->
+    <logger name="com.aarah.backend.payment.payglocal" level="INFO" additivity="true">
+        <appender-ref ref="PAYGLOCAL_FILE"/>
+    </logger>
+
+    <!-- Verbose PayGlocal trace (payloads, bodies, headers) — dev/local only -->
+    <springProfile name="dev,local">
+        <logger name="com.aarah.backend.payment.payglocal" level="DEBUG"/>
+    </springProfile>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

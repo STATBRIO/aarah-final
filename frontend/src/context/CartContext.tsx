@@ -2,8 +2,15 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { API_URL } from '@/lib/api';
+import { resolveNextImageSrc } from '@/lib/mediaUrl';
 import { useAuth } from '@/context/AuthContext';
-import { authFetch, safeJson, unwrapApiResponse } from '@/lib/integrationAdapters';
+import { authFetch, isExpectedAuthFailure, safeJson, unwrapApiResponse } from '@/lib/integrationAdapters';
+import {
+  mapApiAddressToFrontend,
+  mapFrontendToAddressRequest,
+  normalizeAddressList,
+  type FrontendAddressInput,
+} from '@/lib/addressMapping';
 import type { Address, CartItem } from '@/types';
 
 interface CartContextType {
@@ -20,9 +27,10 @@ interface CartContextType {
   cartTotal: number;
 
   addresses: Address[];
-  addAddress: (addr: Omit<Address, 'id'>) => void;
+  addAddress: (addr: FrontendAddressInput) => Promise<Address>;
   editAddress: (id: number, addr: Omit<Address, 'id'>) => void;
   removeAddress: (id: number) => void;
+  syncAddresses: () => Promise<Address[]>;
 
   favorites: string[];
   toggleFavorite: (id: string | number) => void;
@@ -30,31 +38,12 @@ interface CartContextType {
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
-const CART_IMAGE_PLACEHOLDER = '/assets/images/fabric-placeholder.jpg';
-
 function resolveCartImage(rawImage?: unknown, rawThumbnailImage?: unknown): string {
   const pick = (typeof rawImage === 'string' && rawImage.trim())
     ? rawImage.trim()
     : (typeof rawThumbnailImage === 'string' ? rawThumbnailImage.trim() : '');
 
-  if (!pick) return CART_IMAGE_PLACEHOLDER;
-  const lower = pick.toLowerCase();
-  if (lower.includes('null') || lower.includes('undefined')) return CART_IMAGE_PLACEHOLDER;
-
-  if (pick.startsWith('http://') || pick.startsWith('https://')) {
-    return pick;
-  }
-
-  if (pick.startsWith('/assets/')) {
-    return pick;
-  }
-
-  if (pick.startsWith('/uploads/') || pick.startsWith('uploads/')) {
-    const path = pick.startsWith('/') ? pick : `/${pick}`;
-    return `${API_URL}${path}`;
-  }
-
-  return CART_IMAGE_PLACEHOLDER;
+  return resolveNextImageSrc(pick);
 }
 
 function normalizeCartItem(raw: any): CartItem {
@@ -78,7 +67,7 @@ function normalizeCartItem(raw: any): CartItem {
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const { currentUser, isAuthenticated } = useAuth();
+  const { currentUser, isHydrated, authState } = useAuth();
   const resolvedUserId = currentUser?.customerId ? String(currentUser.customerId) : null;
   const CART_KEY = resolvedUserId ? `aarah_cart_${resolvedUserId}` : 'aarah_cart_guest';
   const ADDRESS_KEY = resolvedUserId ? `aarah_addresses_${resolvedUserId}` : 'aarah_addresses_guest';
@@ -98,6 +87,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (authState !== 'authenticated') {
+      syncAddressesRef.current = false;
+      syncFavoritesRef.current = false;
+    }
+  }, [authState]);
 
   useEffect(() => {
     if (!isMounted) return;
@@ -201,7 +197,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [cartItems, addresses, favorites, isMounted, isStorageReady, CART_KEY, ADDRESS_KEY]);
 
   useEffect(() => {
-    if (!isMounted || !isAuthenticated || !currentUser?.customerId) return;
+    if (!isMounted || !isStorageReady || !isHydrated || authState !== 'authenticated') return;
+    if (!currentUser?.customerId) return;
 
     const sync = async () => {
       const signature = JSON.stringify(cartItems.map((i) => ({
@@ -254,10 +251,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     const timer = setTimeout(sync, 5000);
     return () => clearTimeout(timer);
-  }, [cartItems, isAuthenticated, currentUser, isMounted]);
+  }, [cartItems, authState, currentUser, isMounted, isHydrated, isStorageReady]);
 
   const doSyncFavorites = useCallback(async () => {
-    if (!isAuthenticated || !currentUser?.customerId) return;
+    if (!isHydrated || authState !== 'authenticated' || !currentUser?.customerId) return;
 
     try {
       const res = await authFetch(`${API_URL}/api/storefront/wishlist`);
@@ -271,61 +268,92 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Failed to sync favorites
     }
-  }, [isAuthenticated, currentUser]);
+  }, [authState, currentUser, isHydrated]);
 
   useEffect(() => {
-    if (!isAuthenticated || !currentUser?.customerId) return;
+    if (!isHydrated || authState !== 'authenticated' || !currentUser?.customerId) return;
     if (syncFavoritesRef.current) return;
     syncFavoritesRef.current = true;
-    doSyncFavorites();
-  }, [isAuthenticated, currentUser, doSyncFavorites]);
+    void doSyncFavorites().catch(() => {});
+  }, [authState, currentUser, doSyncFavorites, isHydrated]);
 
-  const doSyncAddresses = useCallback(async () => {
-    if (!isAuthenticated || !currentUser?.customerId) return;
+  const doSyncAddresses = useCallback(async (): Promise<Address[]> => {
+    if (!isHydrated || authState !== 'authenticated' || !currentUser?.customerId) {
+      return [];
+    }
 
     try {
       const res = await authFetch(`${API_URL}/api/user/addresses`);
-      if (res.ok) {
-        const payload = await safeJson<any>(res, {});
-        const extractedAddresses = payload?.data?.addresses ?? payload?.data ?? payload;
-        const dbAddresses: Address[] = Array.isArray(extractedAddresses) ? extractedAddresses : [];
-        setAddresses(dbAddresses);
+      if (isExpectedAuthFailure(res.status)) {
+        return [];
       }
+      if (!res.ok) {
+        return [];
+      }
+      const payload = await safeJson<unknown>(res, []);
+      const unwrapped = unwrapApiResponse(payload);
+      const dbAddresses = normalizeAddressList(unwrapped ?? payload);
+      setAddresses(dbAddresses);
+      return dbAddresses;
     } catch {
-      // Failed to sync addresses
+      return [];
     }
-  }, [isAuthenticated, currentUser]);
+  }, [authState, currentUser, isHydrated]);
 
   useEffect(() => {
-    if (!isAuthenticated || !currentUser?.customerId) return;
+    if (!isHydrated || authState !== 'authenticated' || !currentUser?.customerId) return;
     if (syncAddressesRef.current) return;
     syncAddressesRef.current = true;
-    doSyncAddresses();
-  }, [isAuthenticated, currentUser, doSyncAddresses]);
+    void doSyncAddresses().catch(() => {});
+  }, [authState, currentUser, doSyncAddresses, isHydrated]);
 
-  const addAddress = useCallback((newAddr: Omit<Address, 'id'>) => {
-    setAddresses(prev => {
-      const newId = prev.length > 0 ? Math.max(...prev.map(a => a.id)) + 1 : 1;
-      const withId = { ...newAddr, id: newId };
-      if (isAuthenticated && currentUser?.customerId) {
-        authFetch(`${API_URL}/api/user/addresses`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newAddr),
-        }).then(res => {
-          if (res.ok) return safeJson<any>(res, {});
-        })        .then(data => {
-          const savedId = data?.data?.id ?? data?.id;
-          if (savedId) {
-            const updated = prev.map(a => a.id === newId ? { ...a, id: savedId } : a);
-            setAddresses(updated);
-            localStorage.setItem(ADDRESS_KEY, JSON.stringify(updated));
-          }
-        }).catch(() => {});
+  const addAddress = useCallback(async (newAddr: FrontendAddressInput): Promise<Address> => {
+    if (isHydrated && authState === 'authenticated' && currentUser?.customerId) {
+      const body = mapFrontendToAddressRequest(newAddr);
+      const res = await authFetch(`${API_URL}/api/user/addresses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const errBody = await safeJson<{ message?: string }>(res, {});
+        throw new Error(errBody?.message || 'Failed to save address. Please check your details and try again.');
       }
-      return [...prev, withId];
+
+      const payload = await safeJson<unknown>(res, {});
+      const raw = unwrapApiResponse<Record<string, unknown>>(payload) ?? (payload as Record<string, unknown>);
+      const saved = mapApiAddressToFrontend(raw);
+      if (!Number.isFinite(saved.id) || saved.id <= 0) {
+        throw new Error('Address was saved but no valid id was returned from the server.');
+      }
+
+      setAddresses(prev => {
+        const next = [...prev.filter(a => Number(a.id) !== saved.id), saved];
+        localStorage.setItem(ADDRESS_KEY, JSON.stringify(next));
+        return next;
+      });
+      return saved;
+    }
+
+    const localId = Date.now();
+    const localAddress: Address = {
+      id: localId,
+      name: newAddr.name ?? '',
+      address: newAddr.address ?? newAddr.addressLine1 ?? '',
+      city: newAddr.city ?? '',
+      state: newAddr.state,
+      postalCode: newAddr.postalCode ?? '',
+      phone: newAddr.phone ?? '',
+      email: newAddr.email,
+    };
+    setAddresses(prev => {
+      const next = [...prev, localAddress];
+      localStorage.setItem(ADDRESS_KEY, JSON.stringify(next));
+      return next;
     });
-  }, [isAuthenticated, currentUser, ADDRESS_KEY]);
+    return localAddress;
+  }, [authState, currentUser, isHydrated, ADDRESS_KEY]);
 
   const editAddress = useCallback((id: number, updatedAddr: Omit<Address, 'id'>) => {
     setAddresses(prev => prev.map(a => (a.id === id ? { ...updatedAddr, id } : a)));
@@ -382,7 +410,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     setFavorites(updated);
 
-    if (isAuthenticated && currentUser?.customerId) {
+    if (isHydrated && authState === 'authenticated' && currentUser?.customerId) {
       // Admins and exact Users can both hit the API
       try {
         const res = isFavorited
@@ -406,7 +434,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     } else {
       localStorage.setItem('aarah_favorites', JSON.stringify(updated));
     }
-  }, [favorites, isAuthenticated, currentUser]);
+  }, [favorites, authState, currentUser, isHydrated]);
 
   const cartCount = useMemo(
     () => cartItems.reduce((t, i) => t + i.quantity, 0),
@@ -418,22 +446,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const syncFavorites = useCallback(async () => {
-    if (isAuthenticated && currentUser?.customerId) {
+    if (isHydrated && authState === 'authenticated' && currentUser?.customerId) {
       await doSyncFavorites();
     }
-  }, [isAuthenticated, currentUser, doSyncFavorites]);
+  }, [authState, currentUser, doSyncFavorites, isHydrated]);
 
   const value = useMemo(
     () => ({
       isCartOpen, openCart, closeCart,
       cartItems, addToCart, removeFromCart, updateQuantity, clearCart, cartCount, cartTotal,
-      addresses, addAddress, editAddress, removeAddress,
+      addresses, addAddress, editAddress, removeAddress, syncAddresses: doSyncAddresses,
       favorites, toggleFavorite, syncFavorites,
     }),
     [
       isCartOpen, openCart, closeCart,
       cartItems, addToCart, removeFromCart, updateQuantity, clearCart, cartCount, cartTotal,
-      addresses, addAddress, editAddress, removeAddress,
+      addresses, addAddress, editAddress, removeAddress, doSyncAddresses,
       favorites, toggleFavorite, syncFavorites,
     ],
   );

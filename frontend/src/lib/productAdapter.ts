@@ -1,5 +1,5 @@
 import type { Product } from '@/components/ui/ProductCard';
-import { API_URL } from '@/lib/api';
+import { resolveMediaUrl, resolveNextImageSrc } from '@/lib/mediaUrl';
 
 export function extractProducts(payload: any): any[] {
   const raw = payload?.data ?? payload;
@@ -30,25 +30,20 @@ export function calculateStock(product: any): number {
 
 export function toUiProduct(raw: any): Product {
   const stock = calculateStock(raw);
-  const normalizeImageUrl = (value: any): string => {
-    const rawUrl = typeof value === 'string' ? value.trim() : '';
-    if (!rawUrl) return '';
-    if (rawUrl.startsWith('/uploads/')) {
-      return `${API_URL}${rawUrl}`;
-    }
-    return rawUrl;
-  };
 
   const variants = Array.isArray(raw?.variants) ? raw.variants : [];
   const images = Array.isArray(raw?.images)
     ? raw.images.map((img: any, i: number) => ({
-        url: normalizeImageUrl(typeof img === 'string' ? img : (img?.url ?? img?.imageUrl ?? '')),
+        url: resolveNextImageSrc(
+          typeof img === 'string' ? img : (img?.mediaUrl ?? img?.url ?? img?.imageUrl ?? ''),
+          { productImageId: img?.id },
+        ),
         isPrimary: Boolean(img?.isPrimary),
         alt: img?.alt ?? raw?.name ?? `Product image ${i + 1}`,
       }))
         .filter((img: any) => Boolean(img?.url))
     : [];
-  const fallbackImageUrl = normalizeImageUrl(raw?.imageUrl);
+  const fallbackImageUrl = resolveNextImageSrc(raw?.imageUrl ?? raw?.mediaUrl);
   const resolvedImage = images.find((i: any) => i.isPrimary)?.url ?? images[0]?.url ?? fallbackImageUrl;
   const resolvedImages = images.length > 0
     ? images

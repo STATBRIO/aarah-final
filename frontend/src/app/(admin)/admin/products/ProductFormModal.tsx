@@ -1,7 +1,8 @@
 'use client';
 
 import { API_URL } from '@/lib/api';
-import { processImageFile } from '@/lib/uploadImage';
+import { processImageFile, type MediaUploadResult } from '@/lib/uploadImage';
+import { extractPersistedMediaReference, resolveAdminProductImage } from '@/lib/mediaUrl';
 import { PERMS } from '@/lib/permissions';
 import { authFetch, safeJson, unwrapApiResponse } from '@/lib/integrationAdapters';
 
@@ -21,7 +22,7 @@ import {
 type ProductStatus = 'Active' | 'Draft' | 'Archived';
 type StockLevel = 'in_stock' | 'low_stock' | 'out_of_stock';
 
-interface ProductImage { id: string; url: string; alt: string; isPrimary: boolean; order: number; }
+interface ProductImage { id: string; url: string; storageKey?: string; mediaUrl?: string; alt: string; isPrimary: boolean; order: number; }
 interface Variant { id: string; sku: string; size: string; color: string; colorHex: string; stock: number; }
 interface Category { id: string; name: string; }
 
@@ -160,11 +161,13 @@ function ImageDropzone({ images, onChange, disabled = false, maxImages = 8 }: an
         setUploading(true);
         const newImages = (await Promise.all(
             allowed.map(async file => {
-                const url = await processImageFile(file, 'product');
-                if (!url) return null;
+                const uploaded = await processImageFile(file, 'product');
+                if (!uploaded) return null;
                 return {
                     id: Math.random().toString(36).slice(2, 10),
-                    url,
+                    storageKey: uploaded.storageKey,
+                    mediaUrl: uploaded.mediaUrl,
+                    url: uploaded.storageKey,
                     alt: file.name.replace(/\.[^/.]+$/, ''),
                 };
             })
@@ -239,7 +242,7 @@ function ImageDropzone({ images, onChange, disabled = false, maxImages = 8 }: an
                         <div key={img.id} draggable={!disabled} onDragStart={() => setDragIdx(idx)} onDragOver={e => { e.preventDefault(); setOverIdx(idx); }} onDrop={e => handleImgDrop(e, idx)} onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
                             className="relative rounded-xl overflow-hidden group transition-all duration-150"
                             style={{ aspectRatio: '4/5', background: 'rgba(255,255,255,0.04)', cursor: disabled ? 'default' : 'grab', opacity: dragIdx === idx ? 0.4 : 1, outline: overIdx === idx && dragIdx !== idx ? '2px solid rgba(255,255,255,0.4)' : 'none' }}>
-                            <img src={img.url} alt={img.alt} className="w-full h-full object-cover" />
+                            <img src={resolveAdminProductImage(img)} alt={img.alt} className="w-full h-full object-cover" />
                             {img.isPrimary && (
                                 <div className="absolute top-2.5 left-2.5 flex items-center gap-2 px-2.5 py-0.5 rounded-md text-[8px] font-bold" style={{ background: 'rgba(0,0,0,0.75)', color: '#fbbf24' }}>
                                     <Star className="w-2.5 h-2.5" /> PRIMARY
@@ -477,6 +480,8 @@ export default function ProductFormModal({ product, mode, categories, currentUse
                 const catId = prod.category?.id != null ? String(prod.category.id) : '';
                 const imgRows = Array.isArray(prod.images) ? prod.images.map((im: any, idx: number) => ({
                     id: String(im.id ?? idx),
+                    storageKey: im.imageUrl ?? im.storageKey ?? '',
+                    mediaUrl: im.mediaUrl ?? undefined,
                     url: im.imageUrl ?? im.url ?? '',
                     alt: im.alt ?? '',
                     isPrimary: Boolean(im.isPrimary),
@@ -540,6 +545,11 @@ export default function ProductFormModal({ product, mode, categories, currentUse
                 ...form,
                 variants: cleanedVariants,
                 totalStock: cleanedVariants.reduce((s: number, v: any) => s + (Number(v.stock) || 0), 0),
+                images: (form.images ?? []).map((img: any) => ({
+                    ...img,
+                    url: extractPersistedMediaReference(img),
+                    imageUrl: extractPersistedMediaReference(img),
+                })),
                 updatedAt: new Date().toISOString(),
             };
             await onSave(payload, product?.id);

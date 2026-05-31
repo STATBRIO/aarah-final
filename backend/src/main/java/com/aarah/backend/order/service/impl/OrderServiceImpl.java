@@ -13,7 +13,12 @@ import com.aarah.backend.discount.engine.DiscountCartLine;
 import com.aarah.backend.discount.engine.DiscountEngine;
 import com.aarah.backend.discount.entity.Discount;
 import com.aarah.backend.discount.repository.DiscountRepository;
+import com.aarah.backend.checkout.config.CheckoutProperties;
+import com.aarah.backend.discount.service.DiscountPerUserLimitService;
 import com.aarah.backend.discount.service.DiscountRedemptionService;
+import com.aarah.backend.order.service.OrderCartFingerprintService;
+import com.aarah.backend.order.service.OrderIdempotencyService;
+import com.aarah.backend.order.service.OrderNumberGeneratorService;
 import com.aarah.backend.shipping.ShippingCostService;
 import com.aarah.backend.exception.BadRequestException;
 import com.aarah.backend.exception.ResourceNotFoundException;
@@ -31,6 +36,7 @@ import com.aarah.backend.order.enums.PaymentStatus;
 import com.aarah.backend.order.mapper.OrderMapper;
 import com.aarah.backend.order.repository.OrderItemRepository;
 import com.aarah.backend.order.repository.OrderRepository;
+import com.aarah.backend.media.service.ProductMediaUrlService;
 import com.aarah.backend.order.service.OrderService;
 import com.aarah.backend.product.entity.Product;
 import com.aarah.backend.product.entity.ProductSize;
@@ -53,6 +59,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -74,8 +81,14 @@ public class OrderServiceImpl implements OrderService {
     private final DiscountRepository discountRepository;
     private final ShippingCostService shippingCostService;
     private final DiscountRedemptionService discountRedemptionService;
+    private final DiscountPerUserLimitService discountPerUserLimitService;
     private final AdminNotificationRepository adminNotificationRepository;
     private final com.aarah.backend.product.repository.ProductImageRepository productImageRepository;
+    private final ProductMediaUrlService productMediaUrlService;
+    private final CheckoutProperties checkoutProperties;
+    private final OrderCartFingerprintService orderCartFingerprintService;
+    private final OrderIdempotencyService orderIdempotencyService;
+    private final OrderNumberGeneratorService orderNumberGeneratorService;
 
     /**
      * Constructs the service with required repositories.
@@ -91,8 +104,14 @@ public class OrderServiceImpl implements OrderService {
                             DiscountRepository discountRepository,
                             ShippingCostService shippingCostService,
                             DiscountRedemptionService discountRedemptionService,
+                            DiscountPerUserLimitService discountPerUserLimitService,
                             AdminNotificationRepository adminNotificationRepository,
-                            com.aarah.backend.product.repository.ProductImageRepository productImageRepository) {
+                            com.aarah.backend.product.repository.ProductImageRepository productImageRepository,
+                            ProductMediaUrlService productMediaUrlService,
+                            CheckoutProperties checkoutProperties,
+                            OrderCartFingerprintService orderCartFingerprintService,
+                            OrderIdempotencyService orderIdempotencyService,
+                            OrderNumberGeneratorService orderNumberGeneratorService) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;
@@ -104,8 +123,14 @@ public class OrderServiceImpl implements OrderService {
         this.discountRepository = discountRepository;
         this.shippingCostService = shippingCostService;
         this.discountRedemptionService = discountRedemptionService;
+        this.discountPerUserLimitService = discountPerUserLimitService;
         this.adminNotificationRepository = adminNotificationRepository;
         this.productImageRepository = productImageRepository;
+        this.productMediaUrlService = productMediaUrlService;
+        this.checkoutProperties = checkoutProperties;
+        this.orderCartFingerprintService = orderCartFingerprintService;
+        this.orderIdempotencyService = orderIdempotencyService;
+        this.orderNumberGeneratorService = orderNumberGeneratorService;
     }
 
     /**
@@ -115,6 +140,11 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderResponse createOrder(OrderRequest request, User user) {
 
+        if (checkoutProperties.isUseCheckoutSessions()) {
+            throw new BadRequestException(
+                    "Checkout sessions are enabled. Use POST /api/checkout/sessions instead of POST /api/orders.");
+        }
+
         Cart cart = cartRepository.findByUser(user)
                 .orElseThrow(() -> new BadRequestException("Cart not found"));
 
@@ -122,6 +152,20 @@ public class OrderServiceImpl implements OrderService {
 
         if (cartItems.isEmpty()) {
             throw new BadRequestException("Cart is empty");
+        }
+
+        String cartFingerprint = orderCartFingerprintService.fingerprint(
+                cartItems, request.getAddressId(), request.getDiscountCode());
+        Optional<Order> reusable = orderIdempotencyService.findReusablePendingOrder(
+                user, cartFingerprint, request.getIdempotencyKey());
+        if (reusable.isPresent()) {
+            Order existing = reusable.get();
+            log.info(
+                    "Returning existing pending order (duplicate prevented) userId={} orderNumber={}",
+                    user.getId(),
+                    existing.getOrderNumber());
+            List<OrderItem> existingItems = orderItemRepository.findByOrder(existing);
+            return populateImages(OrderMapper.toResponse(existing, existingItems));
         }
 
         Address address = addressRepository.findById(request.getAddressId())
@@ -156,6 +200,7 @@ public class OrderServiceImpl implements OrderService {
                 throw new BadRequestException(discountResult.getMessage());
             }
             merchandiseAfterDiscount = discountResult.getCartSubtotalAfter();
+            discountPerUserLimitService.reserveCustomerUsage(lockedDiscount, user);
         }
 
         boolean freeShipping = discountResult != null && discountResult.isFreeShipping();
@@ -186,7 +231,7 @@ public class OrderServiceImpl implements OrderService {
 
         Order order = new Order();
         order.setUser(user);
-        order.setOrderNumber(generateOrderNumber());
+        order.setOrderNumber(orderNumberGeneratorService.generateOrderNumber());
         order.setStatus(OrderStatus.PENDING);
         order.setPaymentStatus(PaymentStatus.PENDING);
         order.setCreatedAt(LocalDateTime.now());
@@ -207,6 +252,16 @@ public class OrderServiceImpl implements OrderService {
         order.setShippingState(address.getState());
         order.setShippingPostalCode(address.getPostalCode());
         order.setShippingCountry(address.getCountry());
+        order.setCartFingerprint(cartFingerprint);
+        if (request.getIdempotencyKey() != null && !request.getIdempotencyKey().isBlank()) {
+            order.setIdempotencyKey(request.getIdempotencyKey().trim());
+        }
+
+        log.info(
+                "Creating order userId={} orderNumber={} fingerprint={}",
+                user.getId(),
+                order.getOrderNumber(),
+                cartFingerprint);
 
         Order savedOrder = orderRepository.save(order);
 
@@ -235,14 +290,12 @@ public class OrderServiceImpl implements OrderService {
             savedOrder.setAppliedDiscountId(lockedDiscount.getId());
         }
         orderRepository.save(savedOrder);
-        createOrderNotification(savedOrder);
+        if (!checkoutProperties.isDeferAdminNotificationUntilPaid()) {
+            createOrderNotification(savedOrder);
+        }
 
         List<OrderItem> orderItems = orderItemRepository.findByOrder(savedOrder);
         return populateImages(OrderMapper.toResponse(savedOrder, orderItems));
-    }
-
-    private String generateOrderNumber() {
-        return "ARH-" + System.currentTimeMillis();
     }
 
     private void createOrderNotification(Order order) {
@@ -298,13 +351,21 @@ public class OrderServiceImpl implements OrderService {
      */
     @Override
     public Page<OrderResponse> getUserOrders(Long customerId, User principal, Pageable pageable) {
+        return getUserOrders(customerId, principal, pageable, false);
+    }
+
+    @Override
+    public Page<OrderResponse> getUserOrders(Long customerId, User principal, Pageable pageable,
+                                             boolean includeIncomplete) {
         Long effectiveCustomerId = customerId == null ? principal.getId() : customerId;
         if (!principal.getId().equals(effectiveCustomerId)) {
             throw new BadRequestException("customerId does not match authenticated user");
         }
         User u = userRepository.findById(effectiveCustomerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        Page<Order> ordersPage = orderRepository.findByUser(u, pageable);
+        Page<Order> ordersPage = includeIncomplete
+                ? orderRepository.findByUser(u, pageable)
+                : orderRepository.findVisibleOrdersForUser(u, pageable);
         return ordersPage.map(order -> {
             List<OrderItem> items = orderItemRepository.findByOrder(order);
             return populateImages(OrderMapper.toResponse(order, items));
@@ -667,6 +728,7 @@ public class OrderServiceImpl implements OrderService {
         order.setUpdatedAt(LocalDateTime.now());
         orderRepository.save(order);
         discountRedemptionService.reverseRedemptionIfApplicable(order);
+        discountPerUserLimitService.releaseCustomerUsageIfUnpaid(order);
     }
 
     /**
@@ -683,6 +745,10 @@ public class OrderServiceImpl implements OrderService {
         order.setUpdatedAt(LocalDateTime.now());
         orderRepository.save(order);
         discountRedemptionService.redeemAfterSuccessfulPayment(order);
+        if (checkoutProperties.isDeferAdminNotificationUntilPaid()) {
+            createOrderNotification(order);
+        }
+        log.info("Order confirmed after payment orderNumber={}", order.getOrderNumber());
     }
 
     private OrderResponse cancelOrderInternal(Order order) {
@@ -694,6 +760,7 @@ public class OrderServiceImpl implements OrderService {
         order.setUpdatedAt(LocalDateTime.now());
         Order savedOrder = orderRepository.save(order);
         discountRedemptionService.reverseRedemptionIfApplicable(savedOrder);
+        discountPerUserLimitService.releaseCustomerUsageIfUnpaid(savedOrder);
         List<OrderItem> items = orderItemRepository.findByOrder(savedOrder);
         return populateImages(OrderMapper.toResponse(savedOrder, items));
     }
@@ -790,14 +857,14 @@ public class OrderServiceImpl implements OrderService {
         Map<Long, String> imageMap = new java.util.HashMap<>();
         for (com.aarah.backend.product.entity.ProductImage img : images) {
             if (img.getProduct() != null) {
-                imageMap.put(img.getProduct().getId(), img.getImageUrl());
+                imageMap.put(img.getProduct().getId(), productMediaUrlService.productImageUrl(img.getId()));
             }
         }
         if (imageMap.size() < productIds.size()) {
             List<com.aarah.backend.product.entity.ProductImage> allImages = productImageRepository.findByProductIdIn(productIds);
             for (com.aarah.backend.product.entity.ProductImage img : allImages) {
                 if (img.getProduct() != null && !imageMap.containsKey(img.getProduct().getId())) {
-                    imageMap.put(img.getProduct().getId(), img.getImageUrl());
+                    imageMap.put(img.getProduct().getId(), productMediaUrlService.productImageUrl(img.getId()));
                 }
             }
         }

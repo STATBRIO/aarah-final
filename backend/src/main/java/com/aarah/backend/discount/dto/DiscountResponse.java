@@ -37,6 +37,7 @@ public class DiscountResponse {
 
     private Integer usageLimit;
     private Boolean oncePerCustomer;
+    private Integer perUserLimit;
     private Integer usedCount;
     private boolean active;
 
@@ -169,6 +170,14 @@ public class DiscountResponse {
 
     public void setOncePerCustomer(Boolean oncePerCustomer) {
         this.oncePerCustomer = oncePerCustomer;
+    }
+
+    public Integer getPerUserLimit() {
+        return perUserLimit;
+    }
+
+    public void setPerUserLimit(Integer perUserLimit) {
+        this.perUserLimit = perUserLimit;
     }
 
     public Integer getUsedCount() {

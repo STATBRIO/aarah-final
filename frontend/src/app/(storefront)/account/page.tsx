@@ -1,6 +1,7 @@
 'use client';
 
-import Image from 'next/image';
+import StorefrontImage from '@/components/ui/StorefrontImage';
+import { resolveNextImageSrc } from '@/lib/mediaUrl';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useCart } from '@/context/CartContext';
@@ -34,6 +35,7 @@ interface Order {
   orderId: string;
   orderNumber: string;
   status: string;
+  paymentStatus?: string;
   total: number;
   date?: string;
   createdAt: string;
@@ -49,6 +51,48 @@ interface Order {
   trackingUrl?: string;
   cancellable?: boolean;
   hoursLeft?: number;
+}
+
+/** Customer-facing badge: payment outcome takes precedence over fulfillment status. */
+function displayOrderStatus(order: Pick<Order, 'status' | 'paymentStatus'>): string {
+  const pay = (order.paymentStatus || '').toUpperCase();
+  const st = (order.status || '').toUpperCase();
+
+  if (pay === 'FAILED') return 'Payment Failed';
+  if (st === 'CANCELLED') return 'Cancelled';
+  if (st === 'CONFIRMED' && pay === 'SUCCESS') return 'Confirmed';
+  if (pay === 'PENDING' && st === 'PENDING') return 'Pending Payment';
+  if (st === 'CONFIRMED') return 'Confirmed';
+  if (st === 'DELIVERED') return 'Delivered';
+  if (st === 'SHIPPED') return 'Shipped';
+  if (st === 'OUT_FOR_DELIVERY') return 'Out for Delivery';
+  if (st) {
+    return st.charAt(0) + st.slice(1).toLowerCase().replace(/_/g, ' ');
+  }
+  return 'Pending';
+}
+
+function canDownloadInvoice(order: Pick<Order, 'status' | 'paymentStatus'>): boolean {
+  const pay = (order.paymentStatus || '').toUpperCase();
+  const st = (order.status || '').toUpperCase();
+  return st === 'CONFIRMED' && pay === 'SUCCESS';
+}
+
+function orderStatusBadgeClass(displayStatus: string): string {
+  const label = displayStatus.toLowerCase();
+  if (label.includes('failed') || label.includes('cancel')) {
+    return 'bg-red-50 border-red-200 text-semantic-error';
+  }
+  if (label.includes('confirm') || label.includes('deliver')) {
+    return 'bg-green-50 border-green-200 text-semantic-success';
+  }
+  if (label.includes('ship') || label.includes('delivery')) {
+    return 'bg-blue-50 border-blue-200 text-blue-700';
+  }
+  if (label.includes('pending')) {
+    return 'bg-amber-50 border-amber-200 text-amber-800';
+  }
+  return 'bg-blue-50 border-blue-200 text-blue-700';
 }
 
 // ── Cancel Confirmation Modal ─────────────────────────────────────────────────
@@ -220,6 +264,7 @@ export default function AccountDashboardPage() {
           orderId: String(o?.orderNumber ?? ''),
           orderNumber: String(o?.orderNumber ?? ''),
           status: String(o?.status ?? ''),
+          paymentStatus: String(o?.paymentStatus ?? ''),
           total: Number(o?.totalAmount ?? 0),
           createdAt: String(o?.createdAt ?? ''),
           date: o?.createdAt
@@ -233,7 +278,7 @@ export default function AccountDashboardPage() {
                 name: String(item?.productName ?? ''),
                 size: String(item?.size ?? ''),
                 price: Number(item?.price ?? 0),
-                image: String(item?.imageUrl ?? ''),
+                image: resolveNextImageSrc(item?.imageUrl),
                 slug: String(item?.productSlug ?? ''),
                 quantity: Number(item?.quantity ?? 0),
               }))
@@ -390,18 +435,6 @@ export default function AccountDashboardPage() {
     { id: 'addresses', label: 'Saved Addresses',   icon: MapPin },
   ] as const;
 
-  const statusColor = (status: string) => {
-    switch (status) {
-      case 'Delivered':      return 'bg-green-50 border-green-200 text-semantic-success';
-      case 'Processing':     return 'bg-orange-50 border-orange-200 text-orange-700';
-      case 'Shipped':
-      case 'OutForDelivery': return 'bg-blue-50 border-blue-200 text-blue-700';
-      case 'Cancelled':      return 'bg-red-50 border-red-200 text-semantic-error';
-      case 'Returned':       return 'bg-gray-50 border-gray-200 text-gray-700';
-      default:               return 'bg-blue-50 border-blue-200 text-blue-700';
-    }
-  };
-
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: `@media print { @page{size:portrait;margin:0}body{background:white!important} header,footer,nav{display:none!important} .screen-only{display:none!important} .print-only{display:block!important;width:100%!important;max-width:800px!important;margin:0 auto!important;padding:40px!important} }` }} />
@@ -533,12 +566,14 @@ export default function AccountDashboardPage() {
                                 <span className="font-sans text-[12px] font-bold text-primary-dark">₹{order.total?.toLocaleString('en-IN')}</span>
                               </div>
                               <div className="flex items-center space-x-3">
-                                <span className={`px-4 py-2 font-sans text-[9px] font-bold tracking-widest uppercase rounded-sm border ${statusColor(order.status)}`}>
-                                  {order.status}
+                                <span
+                                  className={`px-4 py-2 font-sans text-[9px] font-bold tracking-widest uppercase rounded-sm border ${orderStatusBadgeClass(displayOrderStatus(order))}`}
+                                >
+                                  {displayOrderStatus(order)}
                                 </span>
 
                                 {/* ── 48hr cancel button ── */}
-                                {order.cancellable && (
+                                {order.cancellable && canDownloadInvoice(order) && (
                                   <button
                                     onClick={e => { e.stopPropagation(); setCancellingOrder(order); }}
                                     className="flex items-center space-x-1.5 px-4 py-2 border border-red-200 bg-red-50 text-semantic-error font-sans text-[9px] font-bold tracking-widest uppercase hover:bg-red-100 transition-colors rounded-sm"
@@ -564,25 +599,23 @@ export default function AccountDashboardPage() {
                             <div className="p-6">
                               <div className="flex justify-between items-center mb-6 pb-6 border-b border-gray-200">
                                 <h4 className="font-sans text-[10px] text-gray-500 tracking-widest uppercase">Items in this order</h4>
-                                <button onClick={e => handleDownloadBill(order, e)}
-                                  className="flex items-center justify-center bg-white border border-gray-300 px-6 py-2 font-sans text-[9px] font-bold tracking-widest uppercase text-primary-dark hover:bg-gray-50 transition-colors shadow-sm">
-                                  <Download className="w-3.5 h-3.5 mr-2" /><span>Invoice</span>
-                                </button>
+                                {canDownloadInvoice(order) && (
+                                  <button
+                                    onClick={e => handleDownloadBill(order, e)}
+                                    className="flex items-center justify-center bg-white border border-gray-300 px-6 py-2 font-sans text-[9px] font-bold tracking-widest uppercase text-primary-dark hover:bg-gray-50 transition-colors shadow-sm"
+                                  >
+                                    <Download className="w-3.5 h-3.5 mr-2" />
+                                    <span>Invoice</span>
+                                  </button>
+                                )}
                               </div>
 
                               <div className="space-y-4">
                                 {order.items?.map((item: any, idx: number) => (
                                   <Link href={item.slug ? `/product/${item.slug}` : '/shop'} key={idx} className="flex space-x-4 bg-white p-4 border border-gray-100 shadow-sm hover:border-gray-400 transition-colors cursor-pointer">
-                                    {(() => {
-                                      const imageSrc = typeof item.image === 'string' ? item.image.trim() : '';
-                                      const useImage = imageSrc.length > 0;
-                                      const isLocalAsset = imageSrc.startsWith('/assets/');
-                                      return useImage ? (
-                                      <div className="relative w-16 h-20 bg-gray-100 flex-shrink-0">
-                                        <Image src={imageSrc} alt={item.name} fill className="object-cover" sizes="64px" unoptimized={isLocalAsset} />
-                                      </div>
-                                      ) : null;
-                                    })()}
+                                    <div className="relative w-16 h-20 bg-gray-100 flex-shrink-0">
+                                      <StorefrontImage src={item.image} alt={item.name} fill className="object-cover" sizes="64px" />
+                                    </div>
                                     <div className="flex flex-col justify-center flex-1">
                                       <div className="flex justify-between items-start">
                                         <span className="font-sans text-[11px] font-bold text-primary-dark uppercase tracking-widest">{item.name}</span>
@@ -605,7 +638,7 @@ export default function AccountDashboardPage() {
                               )}
 
                               {/* 48hr window notice in expanded view */}
-                              {order.cancellable && (
+                              {order.cancellable && canDownloadInvoice(order) && (
                                 <div className="mt-4 flex items-center space-x-2 bg-amber-50 border border-amber-200 p-4">
                                   <Clock className="w-4 h-4 text-semantic-warning flex-shrink-0" strokeWidth={1.5} />
                                   <p className="font-sans text-[10px] text-semantic-warning tracking-widest">
@@ -662,7 +695,11 @@ export default function AccountDashboardPage() {
                           </div>
                         </div>
                         <div className="flex items-center gap-4">
-                          <span className={`px-4 py-2 font-sans text-[9px] font-bold tracking-widest uppercase rounded-sm border ${statusColor(order.status)}`}>{order.status}</span>
+                          <span
+                            className={`px-4 py-2 font-sans text-[9px] font-bold tracking-widest uppercase rounded-sm border ${orderStatusBadgeClass(displayOrderStatus(order))}`}
+                          >
+                            {displayOrderStatus(order)}
+                          </span>
                           <a href={order.trackingUrl || `https://stcourier.com/track/shipment/${order.awbNumber}`} target="_blank" rel="noopener noreferrer"
                             className="flex items-center space-x-2 bg-white border border-gray-300 text-primary-dark px-4 py-2 font-sans text-[9px] font-bold tracking-widest uppercase hover:bg-gray-50 transition-colors shadow-sm">
                             <span>Track</span><ExternalLink className="w-3 h-3" />
@@ -684,7 +721,19 @@ export default function AccountDashboardPage() {
                       </h2>
                       <AddressForm
                         initialData={editingAddressId ? addresses.find(a => a.id === editingAddressId) : undefined}
-                        onSave={addressData => { if (editingAddressId !== null) editAddress(editingAddressId, addressData); else addAddress(addressData); closeAddressForm(); }}
+                        onSave={async addressData => {
+                          try {
+                            if (editingAddressId !== null) {
+                              editAddress(editingAddressId, addressData);
+                            } else {
+                              await addAddress(addressData);
+                            }
+                            closeAddressForm();
+                            toast.success('Address saved successfully.');
+                          } catch (err) {
+                            toast.error(getFriendlyErrorMessage(err, 'Failed to save address. Please try again.'));
+                          }
+                        }}
                         onCancel={closeAddressForm}
                         submitLabel={editingAddressId ? 'Update Address' : 'Save Address'}
                       />

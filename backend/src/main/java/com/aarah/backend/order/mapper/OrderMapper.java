@@ -4,6 +4,8 @@ import com.aarah.backend.order.dto.OrderItemResponse;
 import com.aarah.backend.order.dto.OrderResponse;
 import com.aarah.backend.order.entity.Order;
 import com.aarah.backend.order.entity.OrderItem;
+import com.aarah.backend.order.enums.OrderStatus;
+import com.aarah.backend.order.enums.PaymentStatus;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +47,9 @@ public final class OrderMapper {
         response.setOrderNumber(order.getOrderNumber());
         response.setStatus(order.getStatus());
         response.setPaymentStatus(order.getPaymentStatus());
+        response.setPaymentIncomplete(
+                order.getStatus() == OrderStatus.PENDING
+                        && order.getPaymentStatus() == PaymentStatus.PENDING);
         response.setTotalAmount(order.getTotalAmount());
         response.setMerchandiseTotal(order.getMerchandiseTotal());
         response.setShippingAmount(order.getShippingAmount());

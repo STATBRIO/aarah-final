@@ -134,10 +134,6 @@ export default function OrderSuccessPage() {
             <span>-{formatPrice(orderData.discount)}</span>
           </div>
         )}
-        <div className="flex justify-between font-sans text-[9px] text-gray-500 tracking-widest uppercase">
-          <span>Shipping</span>
-          <span>{orderData?.shipping === 0 ? 'FREE' : formatPrice(orderData?.shipping)}</span>
-        </div>
         <div className="flex justify-between font-sans text-[13px] font-bold text-primary-dark tracking-widest uppercase border-t border-gray-200 pt-4 mt-2">
           <span>Total Paid</span>
           <span>{formatPrice(orderData?.total || 0)}</span>

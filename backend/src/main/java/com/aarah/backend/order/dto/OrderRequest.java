@@ -24,6 +24,11 @@ public class OrderRequest {
     private String discountCode;
 
     /**
+     * Optional client idempotency key (reuse within checkout window).
+     */
+    private String idempotencyKey;
+
+    /**
      * Default constructor.
      */
     public OrderRequest() {
@@ -43,5 +48,13 @@ public class OrderRequest {
 
     public void setDiscountCode(String discountCode) {
         this.discountCode = discountCode;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }

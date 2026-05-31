@@ -2,6 +2,7 @@ package com.aarah.backend.order.repository;
 
 import com.aarah.backend.order.entity.Order;
 import com.aarah.backend.order.enums.OrderStatus;
+import com.aarah.backend.order.enums.PaymentStatus;
 import com.aarah.backend.user.entity.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -61,6 +62,37 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      * @return paginated orders
      */
     Page<Order> findByUser(User user, Pageable pageable);
+
+    @Query("""
+            select o from Order o
+            where o.user = :user
+              and not (o.status = com.aarah.backend.order.enums.OrderStatus.PENDING
+                       and o.paymentStatus = com.aarah.backend.order.enums.PaymentStatus.PENDING)
+            order by o.createdAt desc
+            """)
+    Page<Order> findVisibleOrdersForUser(@Param("user") User user, Pageable pageable);
+
+    Optional<Order> findFirstByUserAndIdempotencyKeyAndStatusAndPaymentStatusAndCreatedAtAfterOrderByCreatedAtDesc(
+            User user,
+            String idempotencyKey,
+            OrderStatus status,
+            PaymentStatus paymentStatus,
+            LocalDateTime createdAt);
+
+    Optional<Order> findFirstByUserAndStatusAndPaymentStatusAndCartFingerprintAndCreatedAtAfterOrderByCreatedAtDesc(
+            User user,
+            OrderStatus status,
+            PaymentStatus paymentStatus,
+            String cartFingerprint,
+            LocalDateTime createdAt);
+
+    @Query("""
+            select o from Order o
+            where o.status = com.aarah.backend.order.enums.OrderStatus.PENDING
+              and o.paymentStatus = com.aarah.backend.order.enums.PaymentStatus.PENDING
+              and o.createdAt < :cutoff
+            """)
+    List<Order> findAbandonedUnpaidPending(@Param("cutoff") LocalDateTime cutoff);
 
     /**
      * Retrieves all orders with pagination (Admin use case).
@@ -265,4 +297,43 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             order by coalesce(sum(o.totalAmount), 0) desc
             """)
     List<Object[]> findTopSpendingCustomers(Pageable pageable);
+
+    long countByUser_IdAndAppliedDiscountIdAndPaymentStatus(
+            Long userId, Long appliedDiscountId, PaymentStatus paymentStatus);
+
+    /**
+     * Non-cancelled orders that consumed a per-user coupon (paid or progressed beyond pending checkout).
+     */
+    @Query("""
+            select count(o) from Order o
+            where o.user.id = :userId
+              and o.appliedDiscountId = :discountId
+              and o.status <> com.aarah.backend.order.enums.OrderStatus.CANCELLED
+              and (
+                  o.paymentStatus = com.aarah.backend.order.enums.PaymentStatus.SUCCESS
+                  or o.status in (
+                      com.aarah.backend.order.enums.OrderStatus.CONFIRMED,
+                      com.aarah.backend.order.enums.OrderStatus.PROCESSING,
+                      com.aarah.backend.order.enums.OrderStatus.SHIPPED,
+                      com.aarah.backend.order.enums.OrderStatus.DELIVERED))
+            """)
+    long countNonCancelledDiscountUses(@Param("userId") Long userId, @Param("discountId") Long discountId);
+
+    @Query("""
+            select count(o) from Order o
+            where o.user.id = :userId
+              and o.appliedDiscountId = :discountId
+              and o.id <> :excludeOrderId
+              and o.status <> com.aarah.backend.order.enums.OrderStatus.CANCELLED
+              and (
+                  o.paymentStatus = com.aarah.backend.order.enums.PaymentStatus.SUCCESS
+                  or o.status in (
+                      com.aarah.backend.order.enums.OrderStatus.CONFIRMED,
+                      com.aarah.backend.order.enums.OrderStatus.PROCESSING,
+                      com.aarah.backend.order.enums.OrderStatus.SHIPPED,
+                      com.aarah.backend.order.enums.OrderStatus.DELIVERED))
+            """)
+    long countNonCancelledDiscountUsesExcludingOrder(@Param("userId") Long userId,
+                                                     @Param("discountId") Long discountId,
+                                                     @Param("excludeOrderId") Long excludeOrderId);
 }

@@ -3,6 +3,7 @@
 import { API_URL } from '@/lib/api';
 import { authFetch, extractList } from '@/lib/integrationAdapters';
 import { processImageFile } from '@/lib/uploadImage';
+import AdminMediaImage from '@/components/admin/AdminMediaImage';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 
 import {
@@ -81,14 +82,16 @@ const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').repla
 const normalizeMedia = (raw: any, fallbackAlt: string) => {
     if (!raw) return null;
     if (typeof raw === 'string') {
-        const url = raw.trim();
-        return url ? { id: url, url, alt: fallbackAlt } : null;
+        const ref = raw.trim();
+        return ref ? { id: ref, storageKey: ref, url: ref, alt: fallbackAlt } : null;
     }
-    const url = typeof raw?.url === 'string' ? raw.url.trim() : '';
-    if (!url) return null;
+    const storageKey = String(raw?.storageKey ?? raw?.url ?? raw?.id ?? '').trim();
+    if (!storageKey) return null;
     return {
-        id: String(raw?.id ?? url),
-        url,
+        id: storageKey,
+        storageKey,
+        url: storageKey,
+        mediaUrl: raw?.mediaUrl,
         alt: String(raw?.alt ?? fallbackAlt),
     };
 };
@@ -177,8 +180,16 @@ function SingleImageDrop({ image, onChange, disabled, label }: any) {
     const fileRef = useRef<HTMLInputElement>(null);
 
     const processFile = async (file: File) => {
-        const url = await processImageFile(file, 'category');
-        if (url) onChange({ id: url, url, alt: label });
+        const uploaded = await processImageFile(file, 'category');
+        if (uploaded) {
+            onChange({
+                id: uploaded.storageKey,
+                storageKey: uploaded.storageKey,
+                url: uploaded.storageKey,
+                mediaUrl: uploaded.mediaUrl,
+                alt: label,
+            });
+        }
     };
 
     const onDrop = (e: RDragEvent) => {
@@ -192,7 +203,7 @@ function SingleImageDrop({ image, onChange, disabled, label }: any) {
             <FieldLabel>{label}</FieldLabel>
             {image ? (
                 <div className="relative rounded-xl overflow-hidden group" style={{ aspectRatio: '16/9', background: 'rgba(255,255,255,0.04)' }}>
-                    <img src={image.url} alt={image.alt} className="w-full h-full object-cover" />
+                    <AdminMediaImage src={image.mediaUrl ?? image.storageKey ?? image.url} alt={image.alt} className="w-full h-full object-cover" />
                     {!disabled && (
                         <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2"
                             style={{ background: 'rgba(0,0,0,0.65)' }}>
@@ -721,7 +732,7 @@ function CategoryCard({ cat, depth = 0, isSelected, onSelect, onView, onEdit, on
                     <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all overflow-hidden"
                         style={{ background: `${cat.color}18`, border: `1px solid ${cat.color}30`, color: cat.color }}>
                         {imageUrl ? (
-                            <img src={imageUrl} alt={cat.name} className="w-full h-full object-cover" />
+                            <AdminMediaImage src={imageUrl} alt={cat.name} className="w-full h-full object-cover" />
                         ) : (
                             <CatIcon iconKey={cat.iconKey} className="w-5 h-5" />
                         )}

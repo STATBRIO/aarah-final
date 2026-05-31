@@ -1,5 +1,6 @@
 package com.aarah.backend.common.api;
 
+import com.aarah.backend.debug.DebugSessionLog;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.ServerHttpRequest;
@@ -7,6 +8,7 @@ import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
  * Wraps successful controller responses into {@link ApiResponse}.
@@ -50,6 +52,12 @@ public class ApiResponseBodyAdvice implements ResponseBodyAdvice<Object> {
                                   Class selectedConverterType,
                                   ServerHttpRequest request,
                                   ServerHttpResponse response) {
+        // #region agent log
+        String bodyType = body == null ? "null" : body.getClass().getName();
+        String requestPath = request.getURI().getPath();
+        DebugSessionLog.log("A", "ApiResponseBodyAdvice:beforeBodyWrite", "response body advice invoked",
+                DebugSessionLog.data("bodyType", bodyType, "path", requestPath, "converterType", selectedConverterType.getName()));
+        // #endregion
         if (body == null) {
             return ApiResponse.success("Success", null);
         }
@@ -57,6 +65,17 @@ public class ApiResponseBodyAdvice implements ResponseBodyAdvice<Object> {
             return body;
         }
         if (body instanceof byte[] || body instanceof org.springframework.core.io.Resource) {
+            // #region agent log
+            DebugSessionLog.log("A", "ApiResponseBodyAdvice:beforeBodyWrite", "binary/resource body passthrough",
+                    DebugSessionLog.data("bodyType", bodyType, "path", requestPath, "action", "passthrough"));
+            // #endregion
+            return body;
+        }
+        if (body instanceof StreamingResponseBody) {
+            // #region agent log
+            DebugSessionLog.log("A", "ApiResponseBodyAdvice:beforeBodyWrite", "StreamingResponseBody passthrough",
+                    DebugSessionLog.data("path", requestPath, "action", "passthrough"));
+            // #endregion
             return body;
         }
         if (response instanceof ServletServerHttpResponse servletResponse) {
@@ -65,6 +84,13 @@ public class ApiResponseBodyAdvice implements ResponseBodyAdvice<Object> {
                 return body;
             }
         }
-        return ApiResponse.success("Success", body);
+        Object wrapped = ApiResponse.success("Success", body);
+        // #region agent log
+        if (!(body instanceof ApiResponse<?>)) {
+            DebugSessionLog.log("A", "ApiResponseBodyAdvice:beforeBodyWrite", "body wrapped as ApiResponse",
+                    DebugSessionLog.data("originalBodyType", bodyType, "wrappedType", wrapped.getClass().getName(), "path", requestPath));
+        }
+        // #endregion
+        return wrapped;
     }
 }

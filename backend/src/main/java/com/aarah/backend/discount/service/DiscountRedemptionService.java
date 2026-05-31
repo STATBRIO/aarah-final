@@ -7,6 +7,7 @@ import com.aarah.backend.discount.metrics.DiscountObservation;
 import com.aarah.backend.discount.repository.DiscountCustomerUsageRepository;
 import com.aarah.backend.discount.repository.DiscountRepository;
 import com.aarah.backend.discount.repository.OrderDiscountRedemptionRepository;
+import com.aarah.backend.discount.service.DiscountPerUserLimitService;
 import com.aarah.backend.order.entity.Order;
 import com.aarah.backend.order.enums.PaymentStatus;
 import com.aarah.backend.user.entity.User;
@@ -32,15 +33,18 @@ public class DiscountRedemptionService {
     private final DiscountRepository discountRepository;
     private final DiscountCustomerUsageRepository customerUsageRepository;
     private final DiscountObservation observation;
+    private final DiscountPerUserLimitService discountPerUserLimitService;
 
     public DiscountRedemptionService(OrderDiscountRedemptionRepository redemptionRepository,
                                      DiscountRepository discountRepository,
                                      DiscountCustomerUsageRepository customerUsageRepository,
-                                     DiscountObservation observation) {
+                                     DiscountObservation observation,
+                                     DiscountPerUserLimitService discountPerUserLimitService) {
         this.redemptionRepository = redemptionRepository;
         this.discountRepository = discountRepository;
         this.customerUsageRepository = customerUsageRepository;
         this.observation = observation;
+        this.discountPerUserLimitService = discountPerUserLimitService;
     }
 
     /**
@@ -92,12 +96,14 @@ public class DiscountRedemptionService {
         }
 
         User user = order.getUser();
-        if (Boolean.TRUE.equals(discount.getOncePerCustomer()) && user != null) {
-            try {
-                customerUsageRepository.save(new DiscountCustomerUsage(discount, user));
-            } catch (DataIntegrityViolationException ex) {
-                log.warn("once-per-customer row conflict discountId={} userId={} orderId={}",
-                        discountId, user.getId(), order.getId());
+        if (discountPerUserLimitService.effectivePerUserLimit(discount) != null && user != null) {
+            if (!customerUsageRepository.existsByDiscount_IdAndUser_Id(discountId, user.getId())) {
+                try {
+                    customerUsageRepository.save(new DiscountCustomerUsage(discount, user));
+                } catch (DataIntegrityViolationException ex) {
+                    log.warn("once-per-customer row conflict discountId={} userId={} orderId={}",
+                            discountId, user.getId(), order.getId());
+                }
             }
         }
 
@@ -132,8 +138,17 @@ public class DiscountRedemptionService {
 
         Discount discount = discountRepository.findById(discountId).orElse(null);
         User user = order.getUser();
-        if (discount != null && Boolean.TRUE.equals(discount.getOncePerCustomer()) && user != null) {
-            customerUsageRepository.deleteByDiscount_IdAndUser_Id(discountId, user.getId());
+        if (discount != null && user != null && discountPerUserLimitService.effectivePerUserLimit(discount) != null) {
+            if (!discountPerUserLimitService.isIrreversiblePerUserConsumption(discount)) {
+                customerUsageRepository.deleteByDiscount_IdAndUser_Id(discountId, user.getId());
+            } else {
+                log.info(
+                        "coupon_usage_retained_after_reversal discountId={} code={} userId={} orderId={}",
+                        discountId,
+                        discount.getCode(),
+                        user.getId(),
+                        order.getId());
+            }
         }
 
         String typeName = discount != null && discount.getType() != null ? discount.getType().name() : "n_a";

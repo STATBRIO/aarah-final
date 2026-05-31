@@ -67,6 +67,10 @@ public class DiscountPatchRequest {
     @JsonAlias({ "once_per_customer" })
     private Boolean oncePerCustomer;
 
+    @JsonProperty("perUserLimit")
+    @JsonAlias({ "per_user_limit" })
+    private Integer perUserLimit;
+
     @JsonProperty("isActive")
     @JsonAlias({ "active", "is_active" })
     private Boolean isActive;
@@ -187,6 +191,14 @@ public class DiscountPatchRequest {
 
     public void setOncePerCustomer(Boolean oncePerCustomer) {
         this.oncePerCustomer = oncePerCustomer;
+    }
+
+    public Integer getPerUserLimit() {
+        return perUserLimit;
+    }
+
+    public void setPerUserLimit(Integer perUserLimit) {
+        this.perUserLimit = perUserLimit;
     }
 
     public Boolean getIsActive() {

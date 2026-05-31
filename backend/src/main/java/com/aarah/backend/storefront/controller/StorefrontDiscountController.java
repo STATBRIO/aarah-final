@@ -4,8 +4,7 @@ import com.aarah.backend.discount.dto.DiscountResponse;
 import com.aarah.backend.discount.dto.DiscountValidateRequest;
 import com.aarah.backend.discount.dto.DiscountValidateResponse;
 import com.aarah.backend.discount.service.DiscountService;
-import com.aarah.backend.user.entity.User;
-import com.aarah.backend.user.repository.UserRepository;
+import com.aarah.backend.user.service.CustomerIdentityResolver;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -20,11 +19,12 @@ import java.util.List;
 public class StorefrontDiscountController {
 
     private final DiscountService discountService;
-    private final UserRepository userRepository;
+    private final CustomerIdentityResolver customerIdentityResolver;
 
-    public StorefrontDiscountController(DiscountService discountService, UserRepository userRepository) {
+    public StorefrontDiscountController(DiscountService discountService,
+                                        CustomerIdentityResolver customerIdentityResolver) {
         this.discountService = discountService;
-        this.userRepository = userRepository;
+        this.customerIdentityResolver = customerIdentityResolver;
     }
 
     @GetMapping
@@ -35,10 +35,7 @@ public class StorefrontDiscountController {
     @PostMapping("/validate")
     public DiscountValidateResponse validate(@Valid @RequestBody DiscountValidateRequest request,
                                              Authentication authentication) {
-        Long userId = null;
-        if (authentication != null && authentication.isAuthenticated()) {
-            userId = userRepository.findByEmail(authentication.getName()).map(User::getId).orElse(null);
-        }
+        Long userId = customerIdentityResolver.resolveUserId(authentication).orElse(null);
         return discountService.validate(request, userId);
     }
 }

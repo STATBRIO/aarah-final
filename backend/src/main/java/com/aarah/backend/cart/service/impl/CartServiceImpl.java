@@ -12,6 +12,7 @@ import com.aarah.backend.cart.repository.CartRepository;
 import com.aarah.backend.cart.service.CartService;
 import com.aarah.backend.exception.BadRequestException;
 import com.aarah.backend.exception.ResourceNotFoundException;
+import com.aarah.backend.media.service.ProductMediaUrlService;
 import com.aarah.backend.product.entity.Product;
 import com.aarah.backend.product.entity.ProductImage;
 import com.aarah.backend.product.entity.ProductSize;
@@ -20,7 +21,6 @@ import com.aarah.backend.product.repository.ProductImageRepository;
 import com.aarah.backend.product.repository.ProductSizeRepository;
 import com.aarah.backend.user.entity.User;
 import com.aarah.backend.user.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -49,20 +49,20 @@ public class CartServiceImpl implements CartService {
     private final ProductSizeRepository productSizeRepository;
     private final UserRepository userRepository;
     private final ProductImageRepository productImageRepository;
-    private final String publicBaseUrl;
+    private final ProductMediaUrlService productMediaUrlService;
 
     public CartServiceImpl(CartRepository cartRepository,
                            CartItemRepository cartItemRepository,
                            ProductSizeRepository productSizeRepository,
                            UserRepository userRepository,
                            ProductImageRepository productImageRepository,
-                           @Value("${app.public-base-url:http://localhost:8081}") String publicBaseUrl) {
+                           ProductMediaUrlService productMediaUrlService) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.productSizeRepository = productSizeRepository;
         this.userRepository = userRepository;
         this.productImageRepository = productImageRepository;
-        this.publicBaseUrl = publicBaseUrl == null ? "http://localhost:8081" : publicBaseUrl.replaceAll("/+$", "");
+        this.productMediaUrlService = productMediaUrlService;
     }
 
     /**
@@ -313,20 +313,6 @@ public class CartServiceImpl implements CartService {
         return new CartResponse(responses, total);
     }
 
-    private String normalizeImageUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            return null;
-        }
-        String url = rawUrl.trim();
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            return url;
-        }
-        if (!url.startsWith("/")) {
-            url = "/" + url;
-        }
-        return publicBaseUrl + url;
-    }
-
     private Map<Long, String> buildThumbnailMap(List<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) {
             return Map.of();
@@ -366,7 +352,9 @@ public class CartServiceImpl implements CartService {
                             if (selected == null) {
                                 selected = firstByProduct.get(pid);
                             }
-                            return selected == null ? null : normalizeImageUrl(selected.getImageUrl());
+                            return selected == null
+                                    ? null
+                                    : productMediaUrlService.productImageUrl(selected.getId());
                         }
                 ));
     }

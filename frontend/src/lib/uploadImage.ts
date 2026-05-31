@@ -1,35 +1,20 @@
 import { API_URL } from '@/lib/api';
 import { authFetch } from '@/lib/integrationAdapters';
+import { isStorageKey, resolveMediaUrl, toAbsoluteBackendUrl } from '@/lib/mediaUrl';
+
+export interface MediaUploadResult {
+  storageKey: string;
+  mediaUrl: string;
+  previewUrl: string;
+}
 
 /**
- * uploadImage
- *
- * Replaces the FileReader.readAsDataURL() + JSON.stringify(base64) pattern
- * used in banners, categories, products, and instagram pages.
- *
- * Instead of embedding a ~2.7MB base64 string inside a JSON payload
- * (which breaks Spring Boot's default 1-2MB body limit), this function
- * POSTs the file as multipart/form-data to a dedicated upload endpoint
- * and returns the permanent URL the server assigns to it.
- *
- * Usage:
- *   const url = await uploadImage(file);           // general upload
- *   const url = await uploadImage(file, 'banner'); // with context hint
- *   if (!url) { toast.error('Upload failed'); return; }
- *
- * Expected server response: { url: string }
- *
- * If you need to support URL inputs (the "Add by URL" option in the UI),
- * those bypass this function entirely — the URL string goes straight
- * into form state without any upload.
- *
- * Expected server response (ApiResponse wrapper):
- *   { success, message, data: { success, url } }
+ * Uploads a file and returns internal storage key plus browser-renderable media URLs.
  */
 export async function uploadImage(
   file: File,
   context: 'product' | 'banner' | 'banners' | 'category' | 'instagram' | 'general' | 'videos' = 'general'
-): Promise<string | null> {
+): Promise<MediaUploadResult | null> {
   try {
     const formData = new FormData();
     formData.append('file', file);
@@ -37,56 +22,60 @@ export async function uploadImage(
 
     const res = await authFetch(`${API_URL}/api/admin/upload`, {
       method: 'POST',
-      // Do NOT set Content-Type — browser sets it automatically with the
-      // correct multipart boundary when body is FormData
       body: formData,
     });
 
     if (!res.ok) {
-      const errText = await res.text();
       return null;
     }
 
     const data = await res.json();
+    const payload = data?.data;
+    const storageKey = String(payload?.storageKey ?? '').trim();
+    const mediaPath = String(payload?.mediaUrl ?? payload?.previewUrl ?? '').trim();
 
-    if (!data?.success || !data?.data?.url) {
+    if (!data?.success || !storageKey || !mediaPath) {
       throw new Error('Upload failed');
     }
 
-    const path = data.data.url as string;
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return path;
-    }
-    return `${API_URL}${path.startsWith('/') ? path : `/${path}`}`;
+    const absoluteMediaUrl = resolveMediaUrl(mediaPath) || toAbsoluteBackendUrl(mediaPath);
 
+    return {
+      storageKey,
+      mediaUrl: absoluteMediaUrl,
+      previewUrl: absoluteMediaUrl,
+    };
   } catch {
     return null;
   }
 }
 
 /**
- * processImageFile
- *
- * Drop-in replacement for the FileReader.readAsDataURL() blocks in
- * SingleImageDrop and ImageDropzone components.
- *
- * Old pattern (base64 — breaks on large files):
- *   const reader = new FileReader();
- *   reader.onload = e => onChange(e.target?.result as string);
- *   reader.readAsDataURL(file);
- *
- * New pattern (server upload):
- *   const url = await processImageFile(file, 'banner');
- *   if (url) onChange(url);
- *
- * Returns null and logs an error if the upload fails, so the caller
- * can show a toast without crashing.
+ * Resolves a persisted storage key to a signed admin preview URL (for edit screens).
  */
+export async function fetchAdminPreviewUrl(storageKey: string): Promise<string> {
+  const trimmed = storageKey.trim();
+  if (!trimmed || !isStorageKey(trimmed)) {
+    return resolveMediaUrl(trimmed);
+  }
+
+  const res = await authFetch(
+    `${API_URL}/api/admin/media/preview-url?key=${encodeURIComponent(trimmed)}`
+  );
+  if (!res.ok) {
+    return '';
+  }
+
+  const data = await res.json();
+  const mediaPath = data?.data?.mediaUrl as string | undefined;
+  return mediaPath ? resolveMediaUrl(mediaPath) || toAbsoluteBackendUrl(mediaPath) : '';
+}
+
 export async function processImageFile(
   file: File,
   context: 'product' | 'banner' | 'banners' | 'category' | 'instagram' | 'general' | 'videos' = 'general',
   onError?: (msg: string) => void
-): Promise<string | null> {
+): Promise<MediaUploadResult | null> {
   const isVideo = file.type.startsWith('video/');
   const isImage = file.type.startsWith('image/');
 
@@ -101,9 +90,9 @@ export async function processImageFile(
     return null;
   }
 
-  const url = await uploadImage(file, context);
-  if (!url) {
+  const result = await uploadImage(file, context);
+  if (!result) {
     onError?.('Upload failed. Please try again.');
   }
-  return url;
+  return result;
 }

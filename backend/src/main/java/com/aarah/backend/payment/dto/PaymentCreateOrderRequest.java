@@ -6,6 +6,7 @@ package com.aarah.backend.payment.dto;
 public class PaymentCreateOrderRequest {
 
     private String orderNumber;
+    private String checkoutSessionId;
 
     public String getOrderNumber() {
         return orderNumber;
@@ -13,5 +14,13 @@ public class PaymentCreateOrderRequest {
 
     public void setOrderNumber(String orderNumber) {
         this.orderNumber = orderNumber;
+    }
+
+    public String getCheckoutSessionId() {
+        return checkoutSessionId;
+    }
+
+    public void setCheckoutSessionId(String checkoutSessionId) {
+        this.checkoutSessionId = checkoutSessionId;
     }
 }

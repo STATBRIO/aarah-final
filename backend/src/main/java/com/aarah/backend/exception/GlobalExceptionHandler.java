@@ -1,6 +1,7 @@
 package com.aarah.backend.exception;
 
 import com.aarah.backend.common.api.ApiResponse;
+import com.aarah.backend.debug.DebugSessionLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -99,6 +100,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Object>> handleGeneralException(Exception ex) {
         log.error("Unhandled exception", ex);
+        // #region agent log
+        DebugSessionLog.log("A", "GlobalExceptionHandler:handleGeneralException", "unhandled exception -> HTTP 500",
+                DebugSessionLog.data("exceptionType", ex.getClass().getName(), "message", ex.getMessage()));
+        // #endregion
         String message = ex.getMessage() == null || ex.getMessage().isBlank()
                 ? "Unexpected server error"
                 : ex.getMessage();

@@ -31,3 +31,9 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### PayGlocal local PEM keys (never commit) ###
+src/main/resources/keys/*.pem
+
+### PayGlocal rolling debug logs ###
+logs/

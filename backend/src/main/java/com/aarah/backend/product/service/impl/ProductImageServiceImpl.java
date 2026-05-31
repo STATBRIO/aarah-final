@@ -9,6 +9,7 @@ import com.aarah.backend.product.mapper.ProductImageMapper;
 import com.aarah.backend.product.repository.ProductImageRepository;
 import com.aarah.backend.product.repository.ProductRepository;
 import com.aarah.backend.product.service.ProductImageService;
+import com.aarah.backend.upload.service.StorageService;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -24,17 +25,21 @@ public class ProductImageServiceImpl implements ProductImageService {
 
     private final ProductImageRepository productImageRepository;
     private final ProductRepository productRepository;
+    private final StorageService storageService;
 
     /**
      * Constructor injection.
      *
      * @param productImageRepository repository for product images
      * @param productRepository repository for products
+     * @param storageService object storage for managed media cleanup
      */
     public ProductImageServiceImpl(ProductImageRepository productImageRepository,
-                                   ProductRepository productRepository) {
+                                   ProductRepository productRepository,
+                                   StorageService storageService) {
         this.productImageRepository = productImageRepository;
         this.productRepository = productRepository;
+        this.storageService = storageService;
     }
 
     /**
@@ -85,6 +90,8 @@ public class ProductImageServiceImpl implements ProductImageService {
         ProductImage image = productImageRepository.findById(imageId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product image not found"));
 
+        String imageUrl = image.getImageUrl();
         productImageRepository.delete(image);
+        storageService.deleteIfManaged(imageUrl);
     }
 }

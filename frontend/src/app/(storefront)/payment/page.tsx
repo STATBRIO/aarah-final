@@ -1,46 +1,26 @@
 'use client';
 
 import { useCart } from '@/context/CartContext';
-import Image from 'next/image';
-import { useAuth } from '@/context/AuthContext';
-import { useState, useEffect, Suspense } from 'react';
+import StorefrontImage from '@/components/ui/StorefrontImage';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronRight, ShieldCheck, CreditCard, Smartphone, Building2, Lock, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { API_URL } from '@/lib/api';
-import { getClientAuthHeaders } from '@/lib/integrationAdapters';
+import { API_URL, buildApiUrl } from '@/lib/api';
+import { getClientAuthHeaders, unwrapApiResponse } from '@/lib/integrationAdapters';
+import { getFriendlyErrorMessage } from '@/lib/errorUtils';
 import type { Address, CartItem } from '@/types';
-
-function numFromApi(v: unknown): number {
-  if (v == null) return 0;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-}
-
-const RZP_KEY  = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '';
-
-declare global {
-  interface Window { Razorpay: any; }
-}
-
-function loadRazorpay(): Promise<boolean> {
-  return new Promise(resolve => {
-    if (window.Razorpay) { resolve(true); return; }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload  = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
+import {
+  computeOrderSummary,
+  resolveStoredCheckoutSummary,
+  safeOrderAmount,
+} from '@/lib/orderPricing';
 
 function PaymentContent() {
   const router       = useRouter();
   const searchParams = useSearchParams();
   const mode         = searchParams.get('mode');
-  const { cartItems, cartTotal, addresses, clearCart, openCart } = useCart();
-  const { currentUser } = useAuth();
+  const { cartItems, cartTotal, addresses, openCart } = useCart();
 
   const [mounted, setMounted]           = useState(false);
   const [isValidating, setIsValidating] = useState(true);
@@ -48,14 +28,14 @@ function PaymentContent() {
   const [paymentTotal, setPaymentTotal] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [orderError, setOrderError]     = useState<string | null>(null);
-  const [orderDismissed, setOrderDismissed] = useState(false);
+  const [useCheckoutSessions, setUseCheckoutSessions] = useState(false);
+  const payInFlightRef = useRef(false);
   const [deliveryAddress, setDeliveryAddress] = useState<Address | null>(null);
 
   /** Code label only; amounts match checkout / validate API. */
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string } | null>(null);
   const [discountAmount, setDiscountAmount] = useState(0);
   const [freeShippingFromCoupon, setFreeShippingFromCoupon] = useState(false);
-  const [finalShipping, setFinalShipping] = useState(99);
   const [finalTotal, setFinalTotal] = useState(0);
 
   useEffect(() => {
@@ -65,7 +45,9 @@ function PaymentContent() {
       return;
     }
 
-    const foundAddress = addresses.find((addr: any) => addr.id === Number(storedAddressId));
+    const foundAddress = addresses.find(
+      (addr: Address) => Number(addr.id) === Number(storedAddressId),
+    );
     if (!foundAddress) {
       sessionStorage.removeItem('aarah_checkout_address_id');
       router.replace('/checkout');
@@ -75,6 +57,16 @@ function PaymentContent() {
     setDeliveryAddress(foundAddress);
     setIsValidating(false);
   }, [addresses, router]);
+
+  useEffect(() => {
+    fetch(buildApiUrl('/api/checkout/config'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        const data = unwrapApiResponse<{ useCheckoutSessions?: boolean }>(payload);
+        setUseCheckoutSessions(Boolean(data?.useCheckoutSessions));
+      })
+      .catch(() => setUseCheckoutSessions(false));
+  }, []);
 
   useEffect(() => {
     if (isValidating) return;
@@ -108,12 +100,17 @@ function PaymentContent() {
         } else {
           setAppliedCoupon(null);
         }
-        if (summary.discountAmount !== undefined) setDiscountAmount(numFromApi(summary.discountAmount));
-        if (summary.shippingFee !== undefined) setFinalShipping(numFromApi(summary.shippingFee));
-        if (summary.finalTotal !== undefined) setFinalTotal(numFromApi(summary.finalTotal));
+        const resolved = resolveStoredCheckoutSummary(summary, resolvedSubtotal);
+        setDiscountAmount(resolved.discountAmount);
+        setFinalTotal(resolved.finalTotal);
         setFreeShippingFromCoupon(Boolean(summary.freeShipping));
       } catch (e) {
         console.error('Failed to parse checkout summary', e);
+        const fallback = computeOrderSummary(resolvedItems);
+        setAppliedCoupon(null);
+        setDiscountAmount(fallback.discountAmount);
+        setFinalTotal(fallback.finalTotal);
+        setFreeShippingFromCoupon(false);
       }
     } else {
       const savedResultStr = sessionStorage.getItem('aarah_coupon_validate_result');
@@ -128,201 +125,185 @@ function PaymentContent() {
           };
           if (parsed?.code && result) {
             setAppliedCoupon({ code: parsed.code });
-            setDiscountAmount(numFromApi(result.discountAmount));
-            const subAfter = numFromApi(result.finalSubtotal);
-            const freeShip = Boolean(result.freeShipping);
-            setFreeShippingFromCoupon(freeShip);
-            const ship = freeShip ? 0 : (subAfter >= 2000 ? 0 : 99);
-            setFinalShipping(ship);
-            setFinalTotal(subAfter + ship);
+            const pricing = computeOrderSummary(resolvedItems, {
+              discountAmount: safeOrderAmount(result.discountAmount),
+              finalSubtotal: safeOrderAmount(result.finalSubtotal),
+              freeShipping: Boolean(result.freeShipping),
+            });
+            setDiscountAmount(pricing.discountAmount);
+            setFreeShippingFromCoupon(Boolean(result.freeShipping));
+            setFinalTotal(pricing.finalTotal);
           }
         } catch {
           sessionStorage.removeItem('aarah_applied_coupon');
           sessionStorage.removeItem('aarah_coupon_validate_result');
+          const fallback = computeOrderSummary(resolvedItems);
           setAppliedCoupon(null);
-          setDiscountAmount(0);
+          setDiscountAmount(fallback.discountAmount);
           setFreeShippingFromCoupon(false);
-          const ship = resolvedSubtotal >= 2000 ? 0 : 99;
-          setFinalShipping(ship);
-          setFinalTotal(resolvedSubtotal + ship);
+          setFinalTotal(fallback.finalTotal);
         }
       } else {
+        const fallback = computeOrderSummary(resolvedItems);
         setAppliedCoupon(null);
-        setDiscountAmount(0);
+        setDiscountAmount(fallback.discountAmount);
         setFreeShippingFromCoupon(false);
-        const ship = resolvedSubtotal >= 2000 ? 0 : 99;
-        setFinalShipping(ship);
-        setFinalTotal(resolvedSubtotal + ship);
+        setFinalTotal(fallback.finalTotal);
       }
     }
   }, [mode, cartItems, cartTotal, isValidating]);
 
-  // ── Main payment handler ──────────────────────────────────────────────────
   const handlePayNow = async () => {
-    if (!deliveryAddress) { 
-      setOrderError('Delivery address not found. Please go back and select an address.');
-      return; 
+    if (payInFlightRef.current) {
+      return;
     }
+    if (!deliveryAddress) {
+      setOrderError('Delivery address not found. Please go back and select an address.');
+      return;
+    }
+
+    const resolvedAddressId = Number(deliveryAddress.id);
+    if (!Number.isFinite(resolvedAddressId) || resolvedAddressId <= 0) {
+      setOrderError('Invalid delivery address. Please go back to checkout and select your address again.');
+      return;
+    }
+
+    payInFlightRef.current = true;
     setIsProcessing(true);
     setOrderError(null);
 
     try {
-      // Step 1: Create Razorpay order on backend
-      const createRes = await fetch(`${API_URL}/api/payment/create-order`, {
+      const discountCode =
+        appliedCoupon?.code ||
+        sessionStorage.getItem('aarah_checkout_coupon_code') ||
+        undefined;
+
+      let idempotencyKey = sessionStorage.getItem('aarah_checkout_idempotency_key');
+      if (!idempotencyKey) {
+        idempotencyKey =
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `idem-${Date.now()}`;
+        sessionStorage.setItem('aarah_checkout_idempotency_key', idempotencyKey);
+      }
+
+      const checkoutBody: {
+        addressId: number;
+        discountCode?: string;
+        idempotencyKey?: string;
+      } = {
+        addressId: resolvedAddressId,
+        idempotencyKey,
+      };
+      if (discountCode) {
+        checkoutBody.discountCode = discountCode;
+      }
+
+      let paymentReference: string;
+
+      if (useCheckoutSessions) {
+        const sessionRes = await fetch(`${API_URL}/api/checkout/sessions`, {
+          method: 'POST',
+          headers: getClientAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(checkoutBody),
+        });
+        if (!sessionRes.ok) {
+          const errBody = await sessionRes.json().catch(() => ({}));
+          const errData = unwrapApiResponse<{ message?: string }>(errBody);
+          throw new Error(
+            (typeof errBody?.message === 'string' && errBody.message) ||
+              (typeof errData?.message === 'string' && errData.message) ||
+              'Failed to start checkout',
+          );
+        }
+        const sessionPayload = await sessionRes.json();
+        const sessionData = unwrapApiResponse<{ sessionId?: string }>(sessionPayload);
+        const sessionId =
+          (typeof sessionData?.sessionId === 'string' && sessionData.sessionId) || '';
+        if (!sessionId) {
+          throw new Error('Checkout session was not created');
+        }
+        paymentReference = sessionId;
+        sessionStorage.setItem('aarah_pending_checkout_session', sessionId);
+      } else {
+        const orderRes = await fetch(`${API_URL}/api/orders`, {
+          method: 'POST',
+          headers: getClientAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(checkoutBody),
+        });
+
+        if (!orderRes.ok) {
+          const errBody = await orderRes.json().catch(() => ({}));
+          const errData = unwrapApiResponse<{ message?: string }>(errBody);
+          const errMsg =
+            (typeof errBody?.message === 'string' && errBody.message) ||
+            (typeof errData?.message === 'string' && errData.message) ||
+            'Failed to create order';
+          throw new Error(errMsg);
+        }
+
+        const orderPayload = await orderRes.json();
+        const orderData = unwrapApiResponse<{ orderNumber?: string; reused?: boolean }>(orderPayload);
+        const orderNumber =
+          (typeof orderData?.orderNumber === 'string' && orderData.orderNumber) ||
+          (typeof orderPayload?.orderNumber === 'string' ? orderPayload.orderNumber : '');
+
+        if (!orderNumber) {
+          throw new Error('Order was created but no order number was returned');
+        }
+
+        paymentReference = orderNumber;
+        sessionStorage.setItem('aarah_pending_order_number', orderNumber);
+      }
+
+      const payBody = useCheckoutSessions
+        ? { checkoutSessionId: paymentReference }
+        : { orderNumber: paymentReference };
+
+      const payRes = await fetch(`${API_URL}/api/payment/create-order`, {
         method: 'POST',
         headers: getClientAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-        clientAmount: finalTotal,
-        items: paymentItems.map(i => ({ id: i.id, quantity: i.quantity, variantId: i.variantId })),
-        discountCode: appliedCoupon?.code,
-        receipt: `ARH-${Date.now()}`,
-      }),
+        body: JSON.stringify(payBody),
       });
 
-      if (!createRes.ok) {
-        const err = await createRes.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to initiate payment');
+      if (!payRes.ok) {
+        const errBody = await payRes.json().catch(() => ({}));
+        const errData = unwrapApiResponse<{ message?: string }>(errBody);
+        const errMsg =
+          (typeof errBody?.message === 'string' && errBody.message) ||
+          (typeof errData?.message === 'string' && errData.message) ||
+          'Failed to initiate payment';
+        throw new Error(errMsg);
       }
 
-      const rzpOrder = await createRes.json();
+      const payPayload = await payRes.json();
+      const payData = unwrapApiResponse<{ paymentUrl?: string }>(payPayload);
+      const paymentUrl =
+        (typeof payData?.paymentUrl === 'string' && payData.paymentUrl) ||
+        (typeof payPayload?.paymentUrl === 'string' ? payPayload.paymentUrl : '');
 
-      // Step 2: Load Razorpay script
-      const loaded = await loadRazorpay();
-      if (!loaded) throw new Error('Razorpay failed to load. Check your internet connection.');
-
-      // Step 3: Open Razorpay modal
-      await new Promise<void>((resolve, reject) => {
-        const options = {
-          key:         rzpOrder.keyId || RZP_KEY,
-          amount:      rzpOrder.amount,
-          currency:    rzpOrder.currency || 'INR',
-          name:        'Aarah',
-          description: 'Maternity & Nursing Wear',
-          order_id:    rzpOrder.id,
-          prefill: {
-            name:    deliveryAddress.name,
-            contact: deliveryAddress.phone ? `+91${deliveryAddress.phone}` : '',
-            email:   currentUser?.email || '',
-          },
-          theme: { color: '#191919' },
-
-          handler: async (rzpResponse: any) => {
-            try {
-              // Step 4: Verify payment on backend
-              const verifyRes = await fetch(`${API_URL}/api/payment/verify`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  razorpayOrderId:   rzpResponse.razorpay_order_id,
-                  razorpayPaymentId: rzpResponse.razorpay_payment_id,
-                  razorpaySignature: rzpResponse.razorpay_signature,
-                }),
-              });
-
-              const verifyData = await verifyRes.json();
-              if (!verifyData.verified) {
-                reject(new Error('Payment verification failed. Contact support if money was deducted.'));
-                return;
-              }
-
-              // Step 5: Place order
-              await placeOrder(rzpResponse.razorpay_payment_id);
-              resolve();
-            } catch (e: any) {
-              reject(e);
-            }
-          },
-
-          modal: {
-            ondismiss: () => reject(new Error('DISMISSED')),
-          },
-        };
-
-        const rzp = new window.Razorpay(options);
-        rzp.on('payment.failed', (resp: any) => {
-          reject(new Error(resp.error?.description || 'Payment failed. Please try again.'));
-        });
-        rzp.open();
-      });
-
-    } catch (err: any) {
-      if (err.message === 'DISMISSED') {
-        setOrderDismissed(true);
-      } else {
-        setOrderError(err.message || 'Payment failed. Please try again.');
+      if (!paymentUrl) {
+        throw new Error('Payment gateway did not return a checkout URL');
       }
+
+      const normalizedPaymentUrl = paymentUrl.trim();
+      const lowerPaymentUrl = normalizedPaymentUrl.toLowerCase();
+      if (
+        lowerPaymentUrl.includes('/payment/return') &&
+        !lowerPaymentUrl.includes('payglocal')
+      ) {
+        throw new Error(
+          'Payment gateway returned an invalid checkout URL. Please try again or contact support.',
+        );
+      }
+
+      window.location.assign(normalizedPaymentUrl);
+    } catch (err: unknown) {
+      setOrderError(getFriendlyErrorMessage(err, 'Payment could not be started. Please try again.'));
     } finally {
       setIsProcessing(false);
+      payInFlightRef.current = false;
     }
-  };
-
-  const placeOrder = async (paymentId: string) => {
-    const orderPayload = {
-      items: paymentItems.map(item => ({
-        id:        item.id,
-        productId: item.id,
-        variantId: item.variantId || null,
-        name:      item.name,
-        sku:       item.sku || item.id,
-        size:      item.size,
-        image:     item.image,
-        price:     item.price,
-        quantity:  item.quantity,
-      })),
-      shippingAddress: {
-        name:       deliveryAddress!.name,
-        address:    deliveryAddress!.address,
-        line1:      deliveryAddress!.address,
-        city:       deliveryAddress!.city,
-        state:      deliveryAddress!.state || '',
-        postalCode: deliveryAddress!.postalCode,
-        phone:      deliveryAddress!.phone,
-        email:      currentUser?.email || '',
-      },
-      subtotal:     paymentTotal,
-      discount:     discountAmount,
-      discountCode: appliedCoupon?.code || null,
-      shipping:     finalShipping,
-      total:        finalTotal,
-      paymentMode:  'Online',
-      paymentId:    paymentId,
-      customerId:   currentUser?.customerId || null,
-      userId:       currentUser?.customerId || null,
-    };
-
-    const res = await fetch(`${API_URL}/api/orders`, {
-      method: 'POST',
-      headers: getClientAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(orderPayload),
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Order placement failed');
-    }
-
-    const orderData = await res.json();
-
-    localStorage.setItem('aarah_last_order', JSON.stringify({
-      orderId:  orderData.orderId,
-      id:       orderData.id,
-      date:     orderData.date,
-      items:    paymentItems,
-      subtotal: paymentTotal,
-      discount: discountAmount,
-      shipping: finalShipping,
-      total:    finalTotal,
-      address:  deliveryAddress,
-    }));
-
-    // ── FIX: Only clear coupon AFTER order is successfully placed ─────────
-    if (mode === 'buynow') sessionStorage.removeItem('aarah_buy_now');
-    sessionStorage.removeItem('aarah_applied_coupon');
-    sessionStorage.removeItem('aarah_coupon_validate_result');
-    sessionStorage.removeItem('aarah_checkout_summary');
-
-    clearCart();
-    router.push('/order-success');
   };
 
   if (!mounted || isValidating) return (
@@ -382,7 +363,7 @@ function PaymentContent() {
               </div>
               <div className="p-6">
                 <p className="font-sans text-[11px] text-gray-500 uppercase tracking-widest mb-6">
-                  Pay securely with Razorpay — supports UPI, cards, net banking and wallets.
+                  You will be redirected to PayGlocal secure checkout to complete your payment.
                 </p>
                 <div className="flex items-center space-x-4">
                   <div className="flex items-center space-x-2 px-4 py-2 bg-gray-50 border border-gray-100 rounded">
@@ -404,7 +385,7 @@ function PaymentContent() {
             <div className="flex items-start space-x-3 text-gray-400 bg-[#F9F9F9] p-6 border border-gray-100">
               <Lock className="w-4 h-4 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
               <p className="font-sans text-[10px] tracking-wider leading-relaxed uppercase">
-                256-bit SSL encryption. Powered by Razorpay — PCI DSS compliant.
+                256-bit SSL encryption. Payments processed by PayGlocal.
               </p>
             </div>
 
@@ -414,22 +395,6 @@ function PaymentContent() {
               </div>
             )}
 
-            {orderDismissed && (
-              <div className="bg-[#FFF8E7] border border-[#F0D080] p-6 text-center">
-                <p className="font-sans text-[11px] text-[#8A6500] tracking-widest uppercase font-bold mb-2">
-                  Payment Cancelled
-                </p>
-                <p className="font-sans text-[11px] text-gray-600 leading-relaxed mb-6">
-                  Your order is saved — nothing has been charged. Retry anytime or continue shopping.
-                </p>
-                <button
-                  onClick={() => { setOrderDismissed(false); setOrderError(null); }}
-                  className="bg-[#191919] text-white px-8 py-4 text-[11px] font-bold uppercase tracking-widest hover:bg-black transition-colors"
-                >
-                  Retry Payment
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Order summary */}
@@ -439,17 +404,10 @@ function PaymentContent() {
             <div className="flex flex-col space-y-6 mb-8 max-h-[30vh] overflow-y-auto pr-2">
               {paymentItems.map(item => (
                 <div key={`${item.id}-${item.size}`} className="flex space-x-4">
-                  {(() => {
-                    const imageSrc = typeof item.image === 'string' ? item.image.trim() : '';
-                    const useImage = imageSrc.length > 0;
-                    const isLocalAsset = imageSrc.startsWith('/assets/');
-                    return (
                   <div className="relative w-16 h-20 bg-gray-200 flex-shrink-0 border border-gray-200">
-                    {useImage && <Image src={imageSrc} alt={item.name} fill className="object-cover" sizes="64px" unoptimized={isLocalAsset} />}
+                    <StorefrontImage src={item.image} alt={item.name} fill className="object-cover" sizes="64px" />
                     <div className="absolute -top-2 -right-2 bg-primary-dark text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center">{item.quantity}</div>
                   </div>
-                    );
-                  })()}
                   <div className="flex flex-col flex-1 justify-center">
                     <div className="flex justify-between items-start mb-2">
                       <h4 className="font-sans text-[10px] font-bold text-primary-dark pr-4 uppercase tracking-widest line-clamp-1">{item.name}</h4>
@@ -477,10 +435,7 @@ function PaymentContent() {
                   </span>
                 </div>
               )}
-              <div className="flex justify-between text-[11px] font-sans tracking-widest uppercase">
-                <span className="text-gray-500">Shipping</span>
-                <span className="font-bold text-semantic-success">{finalShipping === 0 ? 'FREE' : `₹${finalShipping}`}</span>
-              </div>
+
             </div>
 
             <div className="border-t border-gray-200 mt-6 pt-6 flex justify-between items-end mb-8">
@@ -496,7 +451,7 @@ function PaymentContent() {
 
             <button
               onClick={handlePayNow}
-              disabled={isProcessing || !deliveryAddress || paymentItems.length === 0 || orderDismissed}
+              disabled={isProcessing || !deliveryAddress || paymentItems.length === 0}
               className={`w-full flex items-center justify-center py-4 font-sans text-[12px] font-bold tracking-[0.2em] uppercase transition-all shadow-md ${isProcessing || !deliveryAddress ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-[#191919] text-white hover:bg-black'}`}
             >
               {isProcessing ? (
@@ -508,7 +463,7 @@ function PaymentContent() {
             </button>
 
             <p className="font-sans text-[9px] text-gray-400 text-center mt-4 tracking-widest uppercase">
-              You'll be redirected to Razorpay to complete payment
+              You&apos;ll be redirected to PayGlocal to complete payment
             </p>
           </div>
         </div>

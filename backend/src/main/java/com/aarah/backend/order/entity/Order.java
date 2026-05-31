@@ -55,7 +55,7 @@ public class Order {
 
     /**
      * Public order number shown to users.
-     * Example: ARH-20260317-0001
+     * Example: ARH-1001 (new). Legacy rows may use ARH-{timestamp}.
      */
     @Column(name = "order_number", nullable = false, unique = true)
     private String orderNumber;
@@ -172,6 +172,24 @@ public class Order {
      */
     @Column(name = "tracking_id")
     private String trackingId;
+
+    /**
+     * Hash of cart lines + address + coupon for duplicate checkout prevention.
+     */
+    @Column(name = "cart_fingerprint", length = 64)
+    private String cartFingerprint;
+
+    /**
+     * Client-supplied idempotency key for POST /api/orders (optional).
+     */
+    @Column(name = "idempotency_key", length = 64)
+    private String idempotencyKey;
+
+    /**
+     * Links order to checkout session when created via session fulfillment (Phase 3).
+     */
+    @Column(name = "checkout_session_id", length = 36)
+    private String checkoutSessionId;
 
     /* ==================== TIMESTAMPS ==================== */
 
@@ -353,6 +371,30 @@ public class Order {
 
     public void setTrackingId(String trackingId) {
         this.trackingId = trackingId;
+    }
+
+    public String getCartFingerprint() {
+        return cartFingerprint;
+    }
+
+    public void setCartFingerprint(String cartFingerprint) {
+        this.cartFingerprint = cartFingerprint;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getCheckoutSessionId() {
+        return checkoutSessionId;
+    }
+
+    public void setCheckoutSessionId(String checkoutSessionId) {
+        this.checkoutSessionId = checkoutSessionId;
     }
 
     public LocalDateTime getCreatedAt() {

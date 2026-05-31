@@ -7,5 +7,7 @@ public interface DiscountCustomerUsageRepository extends JpaRepository<DiscountC
 
     boolean existsByDiscount_IdAndUser_Id(Long discountId, Long userId);
 
+    long countByDiscount_IdAndUser_Id(Long discountId, Long userId);
+
     void deleteByDiscount_IdAndUser_Id(Long discountId, Long userId);
 }

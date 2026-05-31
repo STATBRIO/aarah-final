@@ -28,10 +28,11 @@ public class UserOrderController {
     public Page<OrderResponse> list(@RequestParam(required = false) Long customerId,
                                     @RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "20") int pageSize,
+                                    @RequestParam(defaultValue = "false") boolean includeIncomplete,
                                     Authentication authentication) {
         User u = userRepository.findByEmail(authentication.getName())
                 .orElseThrow(() -> new RuntimeException("User not found"));
-        return orderService.getUserOrders(customerId, u, PageRequest.of(page, pageSize));
+        return orderService.getUserOrders(customerId, u, PageRequest.of(page, pageSize), includeIncomplete);
     }
 
     @PostMapping("/{id}/cancel")

@@ -9,6 +9,7 @@ import com.aarah.backend.category.repository.CategoryRepository;
 import com.aarah.backend.category.service.CategoryService;
 import com.aarah.backend.exception.DuplicateResourceException;
 import com.aarah.backend.exception.ResourceNotFoundException;
+import com.aarah.backend.upload.service.StorageService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.aarah.backend.product.repository.ProductRepository;
 import org.springframework.stereotype.Service;
@@ -16,16 +17,21 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class CategoryServiceImpl implements CategoryService {
 
     private final CategoryRepository categoryRepository;
     private final ProductRepository productRepository;
+    private final StorageService storageService;
 
-    public CategoryServiceImpl(CategoryRepository categoryRepository, ProductRepository productRepository) {
+    public CategoryServiceImpl(CategoryRepository categoryRepository,
+                               ProductRepository productRepository,
+                               StorageService storageService) {
         this.categoryRepository = categoryRepository;
         this.productRepository = productRepository;
+        this.storageService = storageService;
     }
 
     @Override
@@ -152,12 +158,14 @@ public class CategoryServiceImpl implements CategoryService {
         if (request.getImage() != null) {
             String image = normalizeMediaField(request.getImage());
             if (image != null) {
+                replaceManagedMedia(category.getImage(), image);
                 category.setImage(image);
             }
         }
         if (request.getBannerImage() != null) {
             String bannerImage = normalizeMediaField(request.getBannerImage());
             if (bannerImage != null) {
+                replaceManagedMedia(category.getBannerImage(), bannerImage);
                 category.setBannerImage(bannerImage);
             }
         }
@@ -220,5 +228,12 @@ public class CategoryServiceImpl implements CategoryService {
             return Boolean.FALSE;
         }
         return null;
+    }
+
+    private void replaceManagedMedia(String previousUrl, String nextUrl) {
+        if (previousUrl == null || previousUrl.isBlank() || Objects.equals(previousUrl, nextUrl)) {
+            return;
+        }
+        storageService.deleteIfManaged(previousUrl);
     }
 }

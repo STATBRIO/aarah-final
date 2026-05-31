@@ -11,6 +11,7 @@ import com.aarah.backend.content.repository.SiteSettingRepository;
 import com.aarah.backend.content.service.ContentService;
 import com.aarah.backend.exception.BadRequestException;
 import com.aarah.backend.exception.ResourceNotFoundException;
+import com.aarah.backend.upload.service.StorageService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,13 +32,16 @@ public class ContentServiceImpl implements ContentService {
     private final BannerRepository bannerRepository;
     private final InstagramPostRepository instagramPostRepository;
     private final SiteSettingRepository siteSettingRepository;
+    private final StorageService storageService;
 
     public ContentServiceImpl(BannerRepository bannerRepository,
                               InstagramPostRepository instagramPostRepository,
-                              SiteSettingRepository siteSettingRepository) {
+                              SiteSettingRepository siteSettingRepository,
+                              StorageService storageService) {
         this.bannerRepository = bannerRepository;
         this.instagramPostRepository = instagramPostRepository;
         this.siteSettingRepository = siteSettingRepository;
+        this.storageService = storageService;
     }
 
     @Override
@@ -84,6 +88,7 @@ public class ContentServiceImpl implements ContentService {
         Banner b = bannerRepository.findById(request.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Banner not found"));
         if (request.getImageUrl() != null) {
+            replaceManagedMedia(b.getImageUrl(), request.getImageUrl());
             b.setImageUrl(request.getImageUrl());
         }
         if (request.getLinkUrl() != null) {
@@ -105,6 +110,7 @@ public class ContentServiceImpl implements ContentService {
             b.setButtonText(request.getButtonText());
         }
         if (request.getVideoUrl() != null) {
+            replaceManagedMedia(b.getVideoUrl(), request.getVideoUrl());
             b.setVideoUrl(request.getVideoUrl());
         }
         if (request.getPosition() != null) {
@@ -174,6 +180,7 @@ public class ContentServiceImpl implements ContentService {
         InstagramPost p = instagramPostRepository.findById(request.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Instagram post not found"));
         if (request.getImageUrl() != null) {
+            replaceManagedMedia(p.getImageUrl(), request.getImageUrl());
             p.setImageUrl(request.getImageUrl());
         }
         if (request.getPermalink() != null) {
@@ -313,5 +320,12 @@ public class ContentServiceImpl implements ContentService {
     private InstagramResponse toIg(InstagramPost p) {
         return new InstagramResponse(p.getId(), p.getImageUrl(), p.getPermalink(), p.getCaption(),
                 p.getSortOrder(), p.isActive());
+    }
+
+    private void replaceManagedMedia(String previousUrl, String nextUrl) {
+        if (previousUrl == null || previousUrl.isBlank() || java.util.Objects.equals(previousUrl, nextUrl)) {
+            return;
+        }
+        storageService.deleteIfManaged(previousUrl);
     }
 }

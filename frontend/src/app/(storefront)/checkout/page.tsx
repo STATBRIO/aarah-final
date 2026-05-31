@@ -1,7 +1,8 @@
 'use client';
 
 import { API_URL } from '@/lib/api';
-import Image from 'next/image';
+import { authFetch } from '@/lib/integrationAdapters';
+import StorefrontImage from '@/components/ui/StorefrontImage';
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, Check, Pencil, Ticket, CheckCircle2, Loader2 } from 'lucide-react';
@@ -17,6 +18,11 @@ import ExchangePolicyModal from '@/components/modals/ExchangePolicyModal';
 import AddressModal, { AddressData } from '@/components/modals/AddressModal';
 import LoginModal from '@/components/modals/LoginModal';
 import type { Coupon } from '@/types';
+import {
+  computeLineSubtotal,
+  computeOrderSummary,
+  safeOrderAmount,
+} from '@/lib/orderPricing';
 
 /** Matches storefront validate API (`DiscountValidateResponse`). */
 export type CouponValidateResult = {
@@ -25,19 +31,7 @@ export type CouponValidateResult = {
   finalSubtotal: number;
 };
 
-function numFromApi(v: unknown): number {
-  if (v == null) return 0;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-}
-
 const SUBTOTAL_MISMATCH_RUPEES = 1;
-
-/** Single source of truth for cart value (matches order line totals). */
-function computeLineSubtotal(items: { price: number; quantity: number }[]): number {
-  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-}
 
 /** Stable fingerprint of cart lines for staleness detection (id, qty, unit price). */
 function cartMetaSignature(items: unknown[]): string {
@@ -72,7 +66,7 @@ function CheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const mode = searchParams.get('mode');
-  const { cartItems, cartTotal, openCart, addresses: contextAddresses, addAddress, editAddress } = useCart();
+  const { cartItems, cartTotal, openCart, addresses: contextAddresses, addAddress, editAddress, syncAddresses } = useCart();
   const { isAuthenticated } = useAuth();
   const formatPrice = usePriceFormatter();
 
@@ -99,6 +93,7 @@ function CheckoutContent() {
   const [addressError, setAddressError] = useState<string | null>(null);
 
   const initialCouponHydrated = useRef(false);
+  const pendingHydrateCouponRef = useRef<string | null>(null);
   /** Prevents overlapping validate requests (state alone is async). */
   const validatingLockRef = useRef(false);
   /** If a cart-change revalidate was skipped while locked, run it once after unlock. */
@@ -144,60 +139,16 @@ function CheckoutContent() {
     if (!initialCouponHydrated.current && itemsToProcess.length > 0) {
       initialCouponHydrated.current = true;
       const savedCoupon = sessionStorage.getItem('aarah_applied_coupon');
-      const savedResult = sessionStorage.getItem('aarah_coupon_validate_result');
-      const savedMeta = sessionStorage.getItem('aarah_coupon_validate_meta');
       if (savedCoupon) {
         try {
           const parsed = JSON.parse(savedCoupon) as Coupon;
-          const sig = cartMetaSignature(itemsToProcess);
-          const lineNow = computeLineSubtotal(itemsToProcess);
-          let metaOk = false;
-          let meta: CouponValidationMeta | null = null;
-          if (savedMeta) {
-            const raw = JSON.parse(savedMeta) as { lineSubtotal?: unknown; signature?: string };
-            meta = {
-              lineSubtotal: numFromApi(raw.lineSubtotal),
-              signature: String(raw.signature ?? ''),
-            };
-            metaOk =
-              meta.signature === sig &&
-              Math.abs(lineNow - meta.lineSubtotal) <= SUBTOTAL_MISMATCH_RUPEES;
-          }
-          if (!savedResult || !parsed?.code) {
+          if (parsed?.code) {
+            setCouponInput(parsed.code);
+            pendingHydrateCouponRef.current = parsed.code;
+          } else {
             sessionStorage.removeItem('aarah_applied_coupon');
             sessionStorage.removeItem('aarah_coupon_validate_result');
             sessionStorage.removeItem('aarah_coupon_validate_meta');
-          } else if (savedMeta && meta && metaOk) {
-            const r = JSON.parse(savedResult) as CouponValidateResult;
-            setAppliedCoupon(parsed);
-            setCouponInput(parsed.code ?? '');
-            setCouponResult({
-              discountAmount: numFromApi(r.discountAmount),
-              freeShipping: Boolean(r.freeShipping),
-              finalSubtotal: numFromApi(r.finalSubtotal),
-            });
-            setValidationMeta(meta);
-          } else if (savedMeta && meta && !metaOk) {
-            const r = JSON.parse(savedResult) as CouponValidateResult;
-            setAppliedCoupon({ code: parsed.code } as Coupon);
-            setCouponInput(parsed.code ?? '');
-            setCouponResult({
-              discountAmount: numFromApi(r.discountAmount),
-              freeShipping: Boolean(r.freeShipping),
-              finalSubtotal: numFromApi(r.finalSubtotal),
-            });
-            setValidationMeta(null);
-            sessionStorage.removeItem('aarah_coupon_validate_meta');
-          } else if (!savedMeta) {
-            const r = JSON.parse(savedResult) as CouponValidateResult;
-            setAppliedCoupon(parsed); // Use the full parsed coupon
-            setCouponInput(parsed.code ?? '');
-            setCouponResult({
-              discountAmount: numFromApi(r.discountAmount),
-              freeShipping: Boolean(r.freeShipping),
-              finalSubtotal: numFromApi(r.finalSubtotal),
-            });
-            setValidationMeta(null);
           }
         } catch {
           sessionStorage.removeItem('aarah_applied_coupon');
@@ -242,7 +193,7 @@ function CheckoutContent() {
     const lineSubtotal = computeLineSubtotal(checkoutItems);
 
     try {
-      const res = await fetch(`${API_URL}/api/storefront/discounts/validate`, {
+      const res = await authFetch(`${API_URL}/api/storefront/discounts/validate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -260,9 +211,9 @@ function CheckoutContent() {
       const data = rawResponse?.data ?? rawResponse;
       if (data.valid || data.isValid) {
         const result: CouponValidateResult = {
-          discountAmount: numFromApi(data.discountAmount),
+          discountAmount: safeOrderAmount(data.discountAmount),
           freeShipping: Boolean(data.freeShipping),
-          finalSubtotal: numFromApi(data.finalSubtotal || (lineSubtotal - numFromApi(data.discountAmount))),
+          finalSubtotal: safeOrderAmount(data.finalSubtotal || (lineSubtotal - safeOrderAmount(data.discountAmount))),
         };
         const meta: CouponValidationMeta = {
           lineSubtotal,
@@ -275,7 +226,7 @@ function CheckoutContent() {
           desc: data.desc || 'Coupon Applied',
           terms: data.terms || 'Terms apply',
           type: data.type || 'FIXED',
-          value: numFromApi(data.discountAmount),
+          value: safeOrderAmount(data.discountAmount),
         };
         setAppliedCoupon(fullCoupon);
         setCouponInput(trimmed);
@@ -327,6 +278,13 @@ function CheckoutContent() {
 
   validateCouponRef.current = validateCoupon;
 
+  useEffect(() => {
+    const pendingCode = pendingHydrateCouponRef.current;
+    if (!pendingCode || checkoutItems.length === 0) return;
+    pendingHydrateCouponRef.current = null;
+    void validateCoupon(pendingCode, { fromCartChange: true });
+  }, [checkoutItems, validateCoupon]);
+
   /**
    * Cart signature changed + coupon applied → revalidate with API (Part 1/4).
    * First snapshot: coupon + invalid meta (legacy / hydrate) → one sync — only if no coupon, no call.
@@ -376,40 +334,38 @@ function CheckoutContent() {
     rawSubtotal,
     displaySubtotal,
     discountAmount,
-    shippingFee,
     finalTotal,
     effectiveCouponResult,
   } = useMemo(() => {
-    const raw = computeLineSubtotal(checkoutItems);
-    const subtotalAfterDiscount = couponResult ? couponResult.finalSubtotal : raw;
-    const shippingCharge = couponResult?.freeShipping
-      ? 0
-      : subtotalAfterDiscount >= 2000
-        ? 0
-        : 99;
+    const summary = computeOrderSummary(checkoutItems, couponResult);
 
     return {
-      rawSubtotal: raw,
-      displaySubtotal: raw,
-      discountAmount: couponResult ? couponResult.discountAmount : 0,
-      shippingFee: shippingCharge,
-      finalTotal: subtotalAfterDiscount + shippingCharge,
+      rawSubtotal: summary.rawSubtotal,
+      displaySubtotal: summary.rawSubtotal,
+      discountAmount: summary.discountAmount,
+      finalTotal: summary.finalTotal,
       effectiveCouponResult: couponResult,
     };
   }, [checkoutItems, couponResult]);
 
 
-  const handleSaveAddress = (addressData: AddressData) => {
-    if (addressData.id) {
-      editAddress(addressData.id, addressData as any);
-    } else {
-      const { id: _id, ...rest } = addressData as AddressData & { id?: number };
-      addAddress(rest as any);
+  const handleSaveAddress = async (addressData: AddressData) => {
+    try {
+      setAddressError(null);
+      if (addressData.id) {
+        editAddress(addressData.id, addressData as any);
+      } else {
+        const { id: _id, ...rest } = addressData as AddressData & { id?: number };
+        const saved = await addAddress(rest as any);
+        setSelectedAddress(saved.id);
+      }
+      setIsAddressModalOpen(false);
+    } catch (err: unknown) {
+      setAddressError(getFriendlyErrorMessage(err, 'Failed to save address. Please try again.'));
     }
-    setIsAddressModalOpen(false);
   };
 
-  const handleContinueToPayment = () => {
+  const handleContinueToPayment = async () => {
     if (!isAuthenticated) { setIsLoginOpen(true); return; }
     if (localAddresses.length === 0) { setIsAddressModalOpen(true); return; }
     if (!selectedAddress) {
@@ -418,7 +374,31 @@ function CheckoutContent() {
       return;
     }
 
-    sessionStorage.setItem('aarah_checkout_address_id', String(selectedAddress));
+    try {
+      setAddressError(null);
+      const serverList = isAuthenticated ? await syncAddresses() : contextAddresses;
+      const candidateId = Number(selectedAddress);
+      const selected = serverList.find(a => Number(a.id) === candidateId)
+        ?? contextAddresses.find(a => Number(a.id) === candidateId);
+
+      if (!selected || !Number.isFinite(Number(selected.id)) || Number(selected.id) <= 0) {
+        setAddressError('Please select a valid saved delivery address.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (isAuthenticated && !serverList.some(a => Number(a.id) === Number(selected.id))) {
+        setAddressError('Selected address is not saved on your account. Please save it again or choose another.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      sessionStorage.setItem('aarah_checkout_address_id', String(Number(selected.id)));
+    } catch (err: unknown) {
+      setAddressError(getFriendlyErrorMessage(err, 'Could not verify delivery address. Please try again.'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (appliedCoupon?.code) {
       sessionStorage.setItem('aarah_checkout_coupon_code', appliedCoupon.code);
     } else {
@@ -433,7 +413,7 @@ function CheckoutContent() {
     sessionStorage.setItem('aarah_checkout_summary', JSON.stringify({
       subtotal: displaySubtotal,
       discountAmount,
-      shippingFee,
+      subtotalAfterDiscount: finalTotal,
       finalTotal,
       appliedCoupon: appliedCoupon ? { code: appliedCoupon.code } : null,
       freeShipping: effectiveCouponResult?.freeShipping ?? false,
@@ -635,20 +615,10 @@ function CheckoutContent() {
             <div className="flex flex-col space-y-6 mb-8 max-h-[40vh] overflow-y-auto scrollbar-thin pt-4 pr-2 pb-4">
               {checkoutItems.map((item, index) => (
                 <div key={`${item.id}-${item.size}-${index}`} className="flex space-x-4">
-                  {(() => {
-                    const imageSrc = typeof item.image === 'string' ? item.image.trim() : '';
-                    const useImage = imageSrc.length > 0;
-                    const isLocalAsset = imageSrc.startsWith('/assets/');
-                    return (
                   <div className="relative w-16 h-20 bg-gray-200 flex-shrink-0 border border-gray-200">
-                    {useImage
-                      ? <Image src={imageSrc} alt={item.name} fill className="object-cover" sizes="64px" unoptimized={isLocalAsset} />
-                      : <div className="w-full h-full bg-gray-100 flex items-center justify-center text-gray-400 text-[10px] uppercase font-sans tracking-widest text-center leading-tight">No Img</div>
-                    }
+                    <StorefrontImage src={item.image} alt={item.name} fill className="object-cover" sizes="64px" />
                     <div className="absolute -top-2 -right-2 bg-primary-dark text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center">{item.quantity}</div>
                   </div>
-                    );
-                  })()}
                   <div className="flex flex-col flex-1 justify-center">
                     <div className="flex justify-between items-start mb-2">
                       <h4 className="font-sans text-[10px] font-bold text-primary-dark pr-4 uppercase tracking-widest leading-relaxed line-clamp-1">{item.name}</h4>
@@ -679,12 +649,6 @@ function CheckoutContent() {
                 </div>
               )}
 
-              <div className="flex justify-between text-[11px] font-sans tracking-widest uppercase">
-                <span className="text-gray-500">Standard Delivery</span>
-                <span className="font-bold">
-                  {shippingFee === 0 ? <span className="text-[#00a859]">FREE</span> : formatPrice(shippingFee)}
-                </span>
-              </div>
             </div>
 
             <div className="border-t border-gray-200 mt-6 pt-6 flex justify-between items-end">
